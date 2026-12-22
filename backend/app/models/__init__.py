@@ -11,3 +11,4 @@ __all__ = [
     "Collector",
     "SecurityEvent"
 ]
+from app.models.alert import DetectionAlert
