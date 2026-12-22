@@ -10,6 +10,7 @@ from app.api.auth import router as auth_router
 from app.api.assets import router as asset_router
 from app.api.events import router as event_router
 from app.api.alerts import router as alert_router
+from app.api.analytics import router as analytics_router
 
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ app.include_router(auth_router)
 app.include_router(asset_router)
 app.include_router(event_router)
 app.include_router(alert_router)
+app.include_router(analytics_router)
 
 
 @app.exception_handler(RequestValidationError)
