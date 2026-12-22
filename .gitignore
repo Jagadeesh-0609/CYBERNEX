@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets
+.env
+.env.*
+!.env.example
+.secrets/
+*.pem
+*.key
+
+# Frontend
+node_modules/
+dist/
+
+# Runtime data
+logs/
+*.log
+
+# Editor
+.vscode/
+.idea/
+
+# Operating system
+Thumbs.db
+.DS_Store
