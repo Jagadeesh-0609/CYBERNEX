@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_engine
 from app.detection import scan
 from app.cnx002 import scan_success
+from app.windows_rules import scan_windows
 
 
 def main():
@@ -27,6 +28,10 @@ def main():
             with Session(engine) as db, db.begin():
                 correlated = scan_success(db, options.threshold, options.seconds)
             print("CNX-002", correlated, flush=True)
+            with Session(engine) as db, db.begin():
+                results = scan_windows(db)
+            for rule, counts in results.items():
+                print(rule, counts, flush=True)
             if not options.watch:
                 break
             sleep(options.interval)
