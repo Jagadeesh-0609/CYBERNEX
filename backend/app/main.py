@@ -9,6 +9,7 @@ from app.core.database import check_database
 from app.api.auth import router as auth_router
 from app.api.assets import router as asset_router
 from app.api.events import router as event_router
+from app.api.alerts import router as alert_router
 
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(asset_router)
 app.include_router(event_router)
+app.include_router(alert_router)
 
 
 @app.exception_handler(RequestValidationError)
