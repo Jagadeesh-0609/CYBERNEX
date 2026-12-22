@@ -29,3 +29,9 @@ logs/
 # Operating system
 Thumbs.db
 .DS_Store
+
+# CYBERNEX local test archives
+/CYBERNEX_Ingestion_Tests.zip
+
+# Local credentials and collector checkpoints
+/backend/.secrets/

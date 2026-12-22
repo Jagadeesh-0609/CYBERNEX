@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.database import check_database
 from app.api.auth import router as auth_router
 from app.api.assets import router as asset_router
+from app.api.events import router as event_router
 
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ app = FastAPI(
 
 app.include_router(auth_router)
 app.include_router(asset_router)
+app.include_router(event_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -27,7 +29,6 @@ async def validation_error_handler(
     request: Request,
     exc: RequestValidationError
 ):
-
     return JSONResponse(
         status_code=422,
         content={
@@ -48,7 +49,6 @@ async def database_error_handler(
     request: Request,
     exc: SQLAlchemyError
 ):
-
     logger.error(
         "Database operation failed: %s",
         type(exc).__name__
@@ -71,10 +71,7 @@ def root():
     }
 
 
-@app.get(
-    "/api/v1/health/live",
-    tags=["System"]
-)
+@app.get("/api/v1/health/live", tags=["System"])
 def liveness():
     return {
         "service": "cybernex-api",
@@ -82,12 +79,8 @@ def liveness():
     }
 
 
-@app.get(
-    "/api/v1/health/ready",
-    tags=["System"]
-)
+@app.get("/api/v1/health/ready", tags=["System"])
 def readiness():
-
     try:
         if check_database():
             return {
@@ -101,7 +94,6 @@ def readiness():
         RuntimeError,
         ValueError
     ) as exc:
-
         logger.warning(
             "Database readiness failed: %s",
             type(exc).__name__
