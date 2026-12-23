@@ -33,6 +33,7 @@ class UserView(BaseModel):
     email: str
     role: str
     is_active: bool
+    version: int = 0
 
 
 def get_db():
@@ -51,7 +52,7 @@ def get_jwt_secret() -> str:
     return secret
 
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, version: int = 0) -> str:
     now = datetime.now(timezone.utc)
 
     payload = {
@@ -63,7 +64,8 @@ def create_access_token(user_id: int) -> str:
             minutes=ACCESS_TOKEN_MINUTES
         ),
         "jti": str(uuid4()),
-        "token_type": "access"
+        "token_type": "access",
+        "ver": version
     }
 
     return jwt.encode(
@@ -73,7 +75,7 @@ def create_access_token(user_id: int) -> str:
     )
 
 
-def decode_access_token(token: str) -> int:
+def decode_access_identity(token: str) -> tuple[int, int]:
     payload = jwt.decode(
         token,
         get_jwt_secret(),
@@ -118,7 +120,14 @@ def decode_access_token(token: str) -> int:
             "Invalid subject."
         )
 
-    return user_id
+    version = payload.get("ver", 0)
+    if type(version) is not int or not 0 <= version <= 2147483647:
+        raise jwt.InvalidTokenError("Invalid token version.")
+    return user_id, version
+
+
+def decode_access_token(token: str) -> int:
+    return decode_access_identity(token)[0]
 
 
 def unauthorized():
@@ -139,7 +148,7 @@ def get_current_user(
         raise unauthorized()
 
     try:
-        user_id = decode_access_token(
+        user_id, version = decode_access_identity(
             credentials.credentials
         )
 
@@ -163,7 +172,7 @@ def get_current_user(
 
     user, role = result
 
-    if not user.is_active:
+    if not user.is_active or user.version != version:
         raise unauthorized()
 
     if role.name not in ALLOWED_ROLES:
@@ -174,7 +183,8 @@ def get_current_user(
         full_name=user.full_name,
         email=user.email,
         role=role.name,
-        is_active=user.is_active
+        is_active=user.is_active,
+        version=user.version
     )
 
 
