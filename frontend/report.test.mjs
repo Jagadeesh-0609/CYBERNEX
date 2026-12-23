@@ -27,7 +27,7 @@ test("valid PDF, evidence, recommendations, notes and no raw payload secrets",()
   const xref=Number(v.match(/startxref\n(\d+)/)[1]);assert.equal(v.slice(xref,xref+4),"xref");
 });
 test("all supported detection rules",()=>{
-  for(let n=1;n<=6;n++)assert.match(pdf({...sample,alert:{...sample.alert,rule_id:"CNX-00"+n}}),/Potential /);
+  for(let n=1;n<=7;n++)assert.match(pdf({...sample,alert:{...sample.alert,rule_id:"CNX-00"+n}}),/Potential /);
 });
 test("public estimates versus private and conflicting source evidence",()=>{
   const a={...sample.alert,origin:{...sample.alert.origin,ip:"192.168.52.128",basis:"rule"}};
@@ -47,6 +47,13 @@ test("long and hostile notes are safely escaped and paginated",()=>{
 });
 
 test("all rule titles are readable and unknown rules fall back",()=>{
-  for(let n=1;n<=6;n++)assert.notEqual(ruleTitle("CNX-00"+n),"Detection alert");
+  for(let n=1;n<=7;n++)assert.notEqual(ruleTitle("CNX-00"+n),"Detection alert");
   assert.equal(ruleTitle("unknown"),"Detection alert");
+});
+
+test("IDS report preserves source and recorded destination without raw payload",()=>{
+  const v=pdf({...sample,alert:{...sample.alert,rule_id:"CNX-007",source_ip:"192.0.2.10",origin:{ip:"192.0.2.10",basis:"rule"}},
+    evidence:{events:[{...event,event_id:65001,channel:"CYBERNEX/Network",provider:"Suricata-EVE",event_data:{dest_ip:"198.51.100.5",dest_port:"443",proto:"TCP",signature_id:"100001",payload:"UNSAFE_RAW_PAYLOAD"}}],missing_ids:[]}});
+  assert.match(v,/Suricata IDS signature alert/);assert.match(v,/198\.51\.100\.5/);assert.match(v,/Signature ID: 100001/);
+  assert.doesNotMatch(v,/UNSAFE_RAW_PAYLOAD/);
 });
