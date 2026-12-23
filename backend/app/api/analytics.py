@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import case, distinct, extract, func, select
 from sqlalchemy.orm import Session
 
+from app.attack import coverage
 from app.core.auth import get_db, require_roles
 from app.models import Asset, Collector, SecurityEvent as E
 from app.models.alert import AlertActivity as H, DetectionAlert as A
@@ -118,6 +119,14 @@ def alerts(hours: int = Query(24, ge=1, le=720), user=Depends(reader), db: Sessi
                 by_severity=severity, by_rule=grouped(db, A.rule_id, *criteria),
                 by_classification=grouped(db, A.classification, *criteria,
                                           A.classification.is_not(None)))
+
+
+@router.get("/attack")
+def attack(hours: int = Query(24, ge=1, le=720), user=Depends(reader), db: Session = Depends(get_db)):
+    """Current rule associations applied to alerts first detected in the selected window."""
+    now = clock()
+    criteria = (A.detected_at >= now - timedelta(hours=hours), A.detected_at < now)
+    return dict(**period(now, hours), **coverage(grouped(db, A.rule_id, *criteria)))
 
 
 @router.get("/response")

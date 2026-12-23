@@ -94,3 +94,22 @@ test("SHA-256 PDF match preserves observed file metadata and no claim of executi
   assert.match(v,/does not establish file execution or maliciousness/);assert.match(v,/VirusTotal/);
   assert.doesNotMatch(v,/PRIVATE_RAW_FILE/);
 });
+
+test("ATT&CK candidate report preserves mapping version and independent analyst classification",()=>{
+  const attack={attack_version:"20.1",mapping_version:"CNX-ATTACK-1",status:"candidate",
+    trigger_status:"consistent",rationale:"Account creation may be authorized.",techniques:[
+      {id:"T1136",name:"Create Account",tactic:"Persistence",association:"candidate",rationale:"Scope requires review."}]};
+  const v=pdf({...sample,alert:{...sample.alert,attack}});
+  assert.match(v,/MITRE ATT&CK context/);assert.match(v,/Enterprise v20\.1/);
+  assert.match(v,/CNX-ATTACK-1/);assert.match(v,/T1136 - CREATE ACCOUNT/);
+  assert.match(v,/Persistence \/ Candidate/);assert.match(v,/attack\.mitre\.org\/techniques\/T1136/);
+  assert.match(v,/classification is independent/);
+});
+test("unmapped IOC and missing mapping do not fabricate techniques",()=>{
+  const attack={attack_version:"20.1",mapping_version:"CNX-ATTACK-1",status:"unmapped",
+    trigger_status:"not_applicable",rationale:"Hash match does not establish a technique.",techniques:[]};
+  const v=pdf({...sample,alert:{...sample.alert,rule_id:"CNX-008",attack}});
+  assert.match(v,/Unmapped/);assert.match(v,/Hash match does not establish a technique/);
+  assert.doesNotMatch(v,/T1136|T1110/);
+  assert.match(pdf(sample),/Mapping unavailable in this response/);
+});

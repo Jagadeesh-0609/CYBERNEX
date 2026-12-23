@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.alert_origin import with_origins
+from app.attack import TRIGGERS, rule_context
 from app.core.auth import get_db, require_roles
 from app.models import Collector, Role, SecurityEvent, User, ThreatMatch
 from app.models.alert import AlertActivity, DetectionAlert
@@ -91,7 +92,13 @@ def assignees(user=Depends(writer), db: Session = Depends(get_db)):
 
 @router.get("/{alert_id}")
 def detail(alert_id: int, user=Depends(reader), db: Session = Depends(get_db)):
-    result = with_origins(db, [lookup(db, alert_id)], render)[0]
+    alert = lookup(db, alert_id)
+    result = with_origins(db, [alert], render)[0]
+    trigger = None
+    if alert.rule_id in TRIGGERS and alert.trigger_id in alert.evidence_ids:
+        trigger = db.scalar(select(SecurityEvent).join(Collector, SecurityEvent.collector_id == Collector.id)
+                            .where(SecurityEvent.id == alert.trigger_id, Collector.asset_id == alert.asset_id))
+    result["attack"] = rule_context(alert.rule_id, trigger)
     if result["rule_id"] == "CNX-008":
         match = db.get(ThreatMatch, alert_id)
         result["intel_matches"] = match.indicators if match else []
