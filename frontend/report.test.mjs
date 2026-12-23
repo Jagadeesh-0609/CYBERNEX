@@ -80,3 +80,17 @@ test("cached external reputation appears in PDF as historical context, not a ver
   assert.match(v,/Malicious: 2/);assert.match(v,/Abuse confidence: 37\/100/);
   assert.match(v,/not a current external check or confirmed attack verdict/);
 });
+
+test("SHA-256 PDF match preserves observed file metadata and no claim of execution",()=>{
+  const digest="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  const match={kind:"sha256",value:digest,field:"Sha256",role:"Explicit local file observation",
+    source:"Controlled empty file test",confidence:"low",active_since:at,
+    file:{name:"cnx-test.txt",size_bytes:0,method:"explicit-local-file"},
+    reputation:[{provider:"virustotal",status:"ok",checked_at:at,summary:{malicious:0,suspicious:0,harmless:2,undetected:10}}]};
+  const v=pdf({...sample,alert:{...sample.alert,rule_id:"CNX-008",intel_matches:[match]},evidence:{events:[{
+    ...event,channel:"CYBERNEX/File",provider:"CYBERNEX-FileHash",event_id:65002,event_data:{Sha256:digest,FileName:"cnx-test.txt",SizeBytes:"0",Content:"PRIVATE_RAW_FILE"}}],missing_ids:[]}});
+  assert.ok(v.includes(digest));
+  assert.match(v,/FILE OBSERVATION/);assert.match(v,/cnx-test\.txt/);assert.match(v,/Observed size: 0 bytes/);
+  assert.match(v,/does not establish file execution or maliciousness/);assert.match(v,/VirusTotal/);
+  assert.doesNotMatch(v,/PRIVATE_RAW_FILE/);
+});

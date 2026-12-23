@@ -1,4 +1,4 @@
-"""Exact IP/domain matching; no reputation calls or inference of an attacker."""
+"""Exact IP/domain/SHA-256 matching; no reputation calls or inference of an attacker."""
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from ipaddress import ip_address
@@ -8,6 +8,7 @@ from sqlalchemy import and_, or_, select
 from app.alert_origin import address
 from app.models import Collector, DetectionAlert, SecurityEvent, ThreatIndicator, ThreatMatch
 from app.reputation import evidence_snapshot
+from app.file_telemetry import file_filter, is_file_event, normalize_sha256, validate_fields
 from app.network_monitor import kind_filter, TCP_CHANNEL, TCP_PROVIDER, DNS_PROVIDER, IDS_PROVIDER, WFP_PROVIDER
 
 RULE = "CNX-008"
@@ -24,6 +25,8 @@ def normalize(kind, value):
         if not ip or ip_address(ip).is_loopback:
             return None
         return ip
+    if kind == "sha256":
+        return normalize_sha256(value)
     if kind != "domain":
         return None
     if value.endswith("."):
@@ -43,7 +46,7 @@ def normalize(kind, value):
 
 def candidates():
     e = SecurityEvent
-    return or_(kind_filter(None), and_(e.channel == "Security", e.provider == WFP_PROVIDER, e.event_id.in_([4624,4625])))
+    return or_(file_filter(), kind_filter(None), and_(e.channel == "Security", e.provider == WFP_PROVIDER, e.event_id.in_([4624,4625])))
 
 
 def observed(event):
@@ -51,6 +54,12 @@ def observed(event):
     d = event.event_data if isinstance(event.event_data, dict) else {}
     fields = []
     source = None
+    if is_file_event(event):
+        try:
+            validated = validate_fields(d)
+        except ValueError:
+            return [], None
+        return [("sha256", validated["Sha256"], "Sha256", "Explicit local file observation")], None
     if event.channel == TCP_CHANNEL and event.provider == TCP_PROVIDER and event.event_id == 65000:
         fields = [("ip", "RemoteAddress", "Remote endpoint (direction unknown)")]
     elif event.channel == TCP_CHANNEL and event.provider == IDS_PROVIDER and event.event_id == 65001:
@@ -117,6 +126,8 @@ def scan_threats(db, now=None):
                 match=dict(indicator_id=i.id, kind=kind, value=value, source=i.source,
                            confidence=i.confidence, field=field, role=label,
                            active_since=utc_string(i.active_since))
+                if kind == "sha256":
+                    match["file"] = dict(name=event.event_data["FileName"], size_bytes=int(event.event_data["SizeBytes"]), method=event.event_data["CollectionMethod"])
                 if snapshots[i.id]:
                     match["reputation"]=snapshots[i.id]
                 matches.append(match)

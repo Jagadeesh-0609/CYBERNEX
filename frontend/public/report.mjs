@@ -42,7 +42,7 @@ const RULES = {
   }
 };
 export const ruleTitle = id => RULES[id]?.name || "Detection alert";
-const TYPES = {4624:"Successful logon",4625:"Failed logon",4720:"User account created",4726:"User account deleted",4740:"Account locked out",1102:"Security audit log cleared",65001:"Suricata IDS alert",65000:"Observed TCP connection",3008:"DNS query completed",5152:"Firewall blocked packet",5156:"Firewall allowed connection",5157:"Firewall blocked connection"};
+const TYPES = {4624:"Successful logon",4625:"Failed logon",4720:"User account created",4726:"User account deleted",4740:"Account locked out",1102:"Security audit log cleared",65001:"Suricata IDS alert",65000:"Observed TCP connection",65002:"Observed SHA-256 file hash",3008:"DNS query completed",5152:"Firewall blocked packet",5156:"Firewall allowed connection",5157:"Firewall blocked connection"};
 const present = v => v == null || v === "" ? "Not recorded" : String(v);
 const utc = v => {
   if (!v) return "Not recorded";
@@ -164,6 +164,11 @@ export function createAlertPdf({alert:a,evidence,history,people=[],operator,loca
       d.line("Recorded field: "+present(m.field)+" | "+present(m.role));
       d.line("Source: "+present(m.source)+" | Confidence: "+present(m.confidence));
       d.line("Indicator active since: "+utc(m.active_since));
+      if(m.kind==="sha256" && m.file) {
+        d.field("Observed file basename",present(m.file.name));
+        d.line("Observed size: "+present(m.file.size_bytes)+" bytes | Collection: "+present(m.file.method));
+        d.line("Hash observation does not establish file execution or maliciousness.");
+      }
       for(const c of m.reputation||[]) {
         if(c.status!=="ok"||!c.summary)continue;
         const r=c.summary;
@@ -193,8 +198,9 @@ export function createAlertPdf({alert:a,evidence,history,people=[],operator,loca
   for(const e of evidence.events){
     const ids=e.channel==="CYBERNEX/Network" && e.provider==="Suricata-EVE" && e.event_id===65001;
     const tcp=e.channel==="CYBERNEX/Network" && e.provider==="CYBERNEX-TCP" && e.event_id===65000;
-    d.field("Evidence #"+e.id+" | "+(ids?"IDS event ":tcp?"TCP observation ":"Windows event ")+present(e.event_id),TYPES[e.event_id]||"Event type not catalogued");
-    d.line((ids?"Imported record ID: ":tcp?"Collector record ID: ":"Windows record ID: ")+present(e.record_id)+" | Collector: "+present(e.collector_id));
+    const file=e.channel==="CYBERNEX/File" && e.provider==="CYBERNEX-FileHash" && e.event_id===65002;
+    d.field("Evidence #"+e.id+" | "+(ids?"IDS event ":tcp?"TCP observation ":file?"File observation ":"Windows event ")+present(e.event_id),TYPES[e.event_id]||"Event type not catalogued");
+    d.line((ids?"Imported record ID: ":(tcp||file)?"Collector record ID: ":"Windows record ID: ")+present(e.record_id)+" | Collector: "+present(e.collector_id));
     if(ids) {
       const data=e.event_data||{};
       d.line("Recorded destination: "+present(data.dest_ip)+" | Destination port: "+present(data.dest_port)+" | Protocol: "+present(data.proto));
