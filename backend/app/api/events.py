@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,7 @@ from app.core.auth import UserView, get_db, require_roles
 from app.core.collector_auth import get_current_collector
 from app.models import Collector, SecurityEvent
 from app.models.identity import utc_now
+from app.file_telemetry import CHANNEL, PROVIDER, is_file_event, validate_fields
 
 
 router = APIRouter(
@@ -59,6 +60,14 @@ class EventCreate(BaseModel):
         default_factory=dict,
         max_length=64
     )
+
+    @model_validator(mode="after")
+    def file_observation(self):
+        if self.channel.casefold() == CHANNEL.casefold() or self.provider.casefold() == PROVIDER.casefold():
+            if not is_file_event(self):
+                raise ValueError("Invalid reserved file observation identity")
+            self.event_data = validate_fields(self.event_data)
+        return self
 
 
 class EventBatch(BaseModel):

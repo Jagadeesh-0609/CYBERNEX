@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import UserView, get_db, require_roles
 from app.api.users import lock_admin
-from app.models import ThreatIndicator, IndicatorAudit, ReputationPolicy
+from app.models import ThreatIndicator, IndicatorAudit, ReputationPolicy, Collector, SecurityEvent, DetectionAlert
+from app.file_telemetry import file_filter, validate_fields
 from app.models.identity import utc_now
 from app.threat_intelligence import normalize, utc_string
 from app.reputation import eligible, policy_state, record_audit, reputation_view, revoke_policies
@@ -17,7 +18,7 @@ from app.reputation import eligible, policy_state, record_audit, reputation_view
 router = APIRouter(prefix="/api/v1/threat-intelligence", tags=["Threat intelligence"])
 reader = require_roles("admin","analyst","viewer")
 admin_only = require_roles("admin")
-Kind = Literal["ip","domain"]
+Kind = Literal["ip","domain","sha256"]
 
 
 class IndicatorInput(BaseModel):
@@ -32,7 +33,7 @@ class IndicatorInput(BaseModel):
     def validated(self):
         val = normalize(self.kind,self.value)
         if val is None:
-            raise ValueError("Invalid exact IP or domain")
+            raise ValueError("Invalid exact IP, domain or SHA-256")
         self.value = val
         return self
 
@@ -70,10 +71,36 @@ def listing(kind:Kind|None=None, active:bool|None=None, limit:int=Query(26,ge=1,
 def lookup(kind:Kind, value:str=Query(min_length=1,max_length=254), user:UserView=Depends(reader), db:Session=Depends(get_db)):
     normalized = normalize(kind,value)
     if not normalized:
-        raise HTTPException(422,"Invalid exact IP or domain.")
+        raise HTTPException(422,"Invalid exact IP, domain or SHA-256.")
     result = db.scalar(select(ThreatIndicator).where(ThreatIndicator.kind == kind, ThreatIndicator.value == normalized))
     return dict(kind=kind,value=normalized,indicator=view(result) if result else None,
                 reputation=reputation_view(db,result,utc_now()) if result else [])
+
+
+@router.get("/file-observations")
+def files(asset_id:int|None=Query(None,ge=1), limit:int=Query(26,ge=1,le=50),
+          offset:int=Query(0,ge=0), user:UserView=Depends(reader), db:Session=Depends(get_db)):
+    query = select(SecurityEvent,Collector.asset_id).join(Collector,SecurityEvent.collector_id==Collector.id).where(file_filter())
+    if asset_id is not None:
+        query = query.where(Collector.asset_id==asset_id)
+    rows = db.execute(query.order_by(SecurityEvent.event_time.desc(),SecurityEvent.id.desc()).offset(offset).limit(limit)).all()
+    if not rows:
+        return []
+    linked = {}
+    for a in db.scalars(select(DetectionAlert).where(DetectionAlert.rule_id=="CNX-008",
+                         DetectionAlert.trigger_id.in_([e.id for e,_ in rows]))):
+        linked.setdefault(a.trigger_id,[]).append(a.id)
+    result = []
+    for e,asset in rows:
+        try:
+            d = validate_fields(e.event_data)
+        except ValueError:
+            continue
+        result.append(dict(id=e.id,asset_id=asset,collector_id=e.collector_id,computer=e.computer,
+                           event_time=utc_string(e.event_time),received_at=utc_string(e.received_at),
+                           sha256=d["Sha256"],file_name=d["FileName"],size_bytes=int(d["SizeBytes"]),
+                           collection_method=d["CollectionMethod"],alert_ids=linked.get(e.id,[])))
+    return result
 
 
 @router.post("/import")

@@ -30,6 +30,7 @@ const alias = {
   Time: "Clock3",
   Network: "Network",
   "Threat intelligence": "ShieldAlert",
+  "File observations": "FolderSearch",
 };
 const icon = (k, size = 18) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true">${icons[alias[k] || k] || ""}</svg>`;
@@ -292,7 +293,7 @@ $("#login").onsubmit = async (e) => {
       esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
-      Monitor: ["Overview", "Events", "Alerts", "Incidents", "Threat intelligence"],
+      Monitor: ["Overview", "Events", "Alerts", "Incidents", "Threat intelligence", "File observations"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "Analysts"] : ["Analytics"],
@@ -389,6 +390,7 @@ function go(next, fields = {}) {
       Alerts: "Alert queue",
       Incidents: "Incident management",
       "Threat intelligence": "Threat intelligence",
+      "File observations": "File hash observations",
       Analytics: "Response analytics",
       Analysts: "Analyst activity",
       Users: "User management",
@@ -402,8 +404,8 @@ function go(next, fields = {}) {
   pauseLabel();
   filters.innerHTML =
     page === "Events" || page === "Alerts"
-      ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
-      : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
+      ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>CYBERNEX/File</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
+      : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "File observations" ? `<form class="tools"><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
   if (filters.firstChild) {
     for (const [k, v] of Object.entries(fields))
       if (v) filters.firstChild.elements[k].value = v;
@@ -430,6 +432,7 @@ document.addEventListener("click", (e) => {
   if (b.hasAttribute("data-ioc-add") && isAdmin() && page === "Threat intelligence") editIndicator(false);
   if (b.hasAttribute("data-ioc-import") && isAdmin() && page === "Threat intelligence") editIndicator(true);
   if (b.dataset.iocDetails && page === "Threat intelligence") { const item=rows.find(x=>x.id===Number(b.dataset.iocDetails)); if(item) indicatorDetails(item); }
+  if (b.dataset.fileAlert && page === "File observations") inspect({id:Number(b.dataset.fileAlert)},false,true);
   if (b.dataset.networkAlert && page === "Network") inspect({id:Number(b.dataset.networkAlert)},false,true);
   if (b.hasAttribute("data-new-case") && canWriteCase() && page === "Incidents") newCase();
   if (b.dataset.case && page === "Incidents") inspectCase(Number(b.dataset.case));
@@ -468,8 +471,10 @@ const labels = {
   3008: "DNS query completed",
   65000: "Observed TCP connection",
   65001: "Suricata IDS alert",
+  65002: "Observed SHA-256 file hash",
 };
 const titleFor = (e) =>
+  (e.channel === "CYBERNEX/File" && e.provider === "CYBERNEX-FileHash" && e.event_id === 65002 && labels[e.event_id]) ||
   (e.channel === "CYBERNEX/Network" && ["CYBERNEX-TCP","Suricata-EVE"].includes(e.provider) && labels[e.event_id]) ||
   (e.channel === "Microsoft-Windows-DNS-Client/Operational" && e.provider === "Microsoft-Windows-DNS-Client" && labels[e.event_id]) ||
   (e.channel === "Security" &&
@@ -1391,9 +1396,9 @@ function indicatorLookupResult(data) {
 }
 function intelligenceList(items) {
   return card("Exact indicator lookup",
-    '<form id="ioc-lookup" class="tools"><select name="kind" aria-label="Indicator type">'+options(["ip","domain"])+'</select><input name="value" required maxlength="254" aria-label="Indicator value" placeholder="IP address or DNS domain"><button>Look up</button></form><div id="ioc-result" role="status"></div>') +
+    '<form id="ioc-lookup" class="tools"><select name="kind" aria-label="Indicator type">'+options(["ip","domain","sha256"])+'</select><input name="value" required maxlength="254" aria-label="Indicator value" placeholder="IP address, DNS domain or SHA-256"><button>Look up</button></form><div id="ioc-result" role="status"></div>') +
     card("Threat watchlist",
-      '<p class="note">Operator-supplied intelligence. Exact IP and DNS domain matches. Provider lookups are disabled by default; only explicitly approved public indicators can be sent by the optional worker.</p>' +
+      '<p class="note">Operator-supplied intelligence. Exact IP, DNS domain and SHA-256 matches. Provider lookups are disabled by default; only explicitly approved non-confidential indicators can be sent by the optional worker.</p>' +
       (items.length ? table(["Type","Indicator","Source","Confidence","State","Updated",""],items.slice(0,25).map(x=>[
         esc(x.kind.toUpperCase()),'<b>'+esc(x.value)+'</b>',esc(x.source),tag(x.confidence),tag(x.active?"active":"inactive"),when(x.updated_at),
         '<button class="link" data-ioc-details="'+esc(x.id)+'">Details →</button>'
@@ -1417,9 +1422,9 @@ function bindIntelLookup() {
 function editIndicator(bulk) {
   const fields=bulk
     ? '<label>JSON indicator array<textarea name="json" rows="8" maxlength="180000" required placeholder="[{&quot;kind&quot;:&quot;domain&quot;,&quot;value&quot;:&quot;example.invalid&quot;,&quot;source&quot;:&quot;Authorized validation&quot;,&quot;confidence&quot;:&quot;low&quot;}]"></textarea></label><p class="note">1–100 entries per batch; existing normalized indicators are skipped without overwriting.</p>'
-    : '<label>Type<select name="kind">'+options(["ip","domain"])+'</select></label><label>Indicator<input name="value" required maxlength="254" placeholder="Exact IP or DNS domain"></label><label>Source / provenance<input name="source" required maxlength="160" placeholder="Reviewed feed or internal investigation"></label><label>Confidence<select name="confidence">'+options(["low","medium","high"])+'</select></label><label>Internal note<textarea name="note" maxlength="1000"></textarea></label>';
+    : '<label>Type<select name="kind">'+options(["ip","domain","sha256"])+'</select></label><label>Indicator<input name="value" required maxlength="254" placeholder="Exact IP, DNS domain or SHA-256"></label><label>Source / provenance<input name="source" required maxlength="160" placeholder="Reviewed feed or internal investigation"></label><label>Confidence<select name="confidence">'+options(["low","medium","high"])+'</select></label><label>Internal note<textarea name="note" maxlength="1000"></textarea></label>';
   modal(bulk?"Import reviewed indicators":"Add threat indicator",
-    '<form id="ioc-form" class="account-editor">'+fields+'<p class="note">Use authorized sources. Do not enter credentials or classify an address as malicious solely from its location.</p><p class="warn" role="alert"></p><button class="primary" type="submit">'+(bulk?"Import indicators":"Add indicator")+'</button></form>');
+    '<form id="ioc-form" class="account-editor">'+fields+'<p class="note">Use authorized sources. Do not enter credentials or classify an indicator as malicious based solely on its reputation or location.</p><p class="warn" role="alert"></p><button class="primary" type="submit">'+(bulk?"Import indicators":"Add indicator")+'</button></form>');
   const id=inspection,form=$("#ioc-form");
   form.onsubmit=async e=>{
     e.preventDefault();
@@ -1469,7 +1474,7 @@ async function loadIndicatorReputation(i,id) {
     if(id!==inspection||!dialog.open||!dest.isConnected)return;
     dest.innerHTML=entries.map(p=>'<section class="account-editor"><h3>'+esc(providerLabel(p.provider))+'</h3>'+reputationDisplay([p])+
       (isAdmin()&&i.active&&p.eligible?
-        '<form data-provider="'+esc(p.provider)+'">'+(p.enabled?'':'<label><input type="checkbox" name="consent" required> I confirm this indicator is public, non-confidential, and authorized for external disclosure. VirusTotal may share queried indicators with its community. I accept the applicable provider terms.</label>')+
+        '<form data-provider="'+esc(p.provider)+'">'+(p.enabled?'':'<label><input type="checkbox" name="consent" required> I confirm this indicator (including any file hash) is non-confidential, public, and authorized for external disclosure. VirusTotal may share queried indicators with its community. I accept the applicable provider terms.</label>')+
         '<p class="warn" role="alert"></p><button type="submit">'+(p.enabled?'Revoke approval':'Approve automatic checks')+'</button></form>':'')+'</section>').join("")+
       '<p class="note">Only the optional worker with local API credentials performs checks. A pending or unavailable report does not imply a clean result. Refresh these details after the worker runs.</p>';
     for(const p of entries) {
@@ -1502,10 +1507,21 @@ async function loadIndicatorAudit(i,id,position) {
 function matchSection(matches) {
   return '<h3>Threat intelligence match</h3>'+ (matches?.length ? table(
     ["Matched indicator","Evidence field / role","Source","Confidence"],
-    matches.map(m=>[esc(m.value),esc(m.field)+'<div class="muted">'+esc(m.role)+'</div>',esc(m.source),tag(m.confidence)]))
+    matches.map(m=>[esc(m.value),esc(m.field)+'<div class="muted">'+esc(m.role)+'</div>'+(m.file?'<div class="muted">'+esc(m.file.name)+' · '+esc(m.file.size_bytes)+' bytes</div>':""),esc(m.source),tag(m.confidence)]))
     : '<p class="warn">Match snapshot unavailable.</p>')+
     (matches||[]).flatMap(m=>(m.reputation||[]).map(c=>row(esc(m.value)+" · "+esc(providerLabel(c.provider)),reputationSummary(c)+"<br><small>Cached at "+esc(when(c.checked_at))+" · available at detection</small>"))).join("")+
     '<p class="note">Recorded indicator match and any cached reputation at detection time. It is not proof of compromise or attribution.</p>';
+}
+function fileList(items) {
+  return card("Recorded file hashes",
+    '<p class="note">Explicitly selected files reported by authenticated collectors. SHA-256 identifies observed bytes, not execution, compromise or file safety. File paths and contents are not collected; only basenames, sizes and hashes.</p>'+
+    (items.length?table(["Observed","Endpoint","File / size","SHA-256","Trigger alert"],items.slice(0,25).map(x=>[
+      when(x.event_time),esc(x.computer)+'<div class="muted">Asset #'+esc(x.asset_id)+'</div>',
+      esc(x.file_name)+'<div class="muted">'+esc(x.size_bytes)+' bytes</div>',
+      '<code style="overflow-wrap:anywhere;white-space:normal">'+esc(x.sha256)+'</code>',
+      x.alert_ids.length?x.alert_ids.map(a=>'<button class="link" data-file-alert="'+esc(a)+'">#'+esc(a)+' →</button>').join(" "):'<span class="muted">No direct trigger</span>'
+    ])):empty("No file hash observations recorded."))+teamPager(items),
+    link("Threat intelligence","Manage watchlist"));
 }
 function teamPager(items) {
   return offset || items.length > 25
@@ -1720,6 +1736,12 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "File observations") {
+      const params=new URLSearchParams({limit:26,offset});
+      if(filters.firstChild)for(const [k,v] of new FormData(filters.firstChild))if(v)params.set(k,v);
+      const items=await api("threat-intelligence/file-observations?"+params);
+      if(id!==seq)return;
+      rows=items;html=fileList(items);
     } else if (page === "Threat intelligence") {
       const items=await api("threat-intelligence?"+new URLSearchParams({limit:26,offset}));
       if(id!==seq)return;

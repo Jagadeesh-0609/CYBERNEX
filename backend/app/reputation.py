@@ -33,6 +33,9 @@ def eligible(provider, kind, value):
         ip = ip_address(value)
         return (ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local)
                 and not any(ip.version==n.version and ip in n for n in SPECIAL_NETWORKS))
+    # A hash may identify confidential content. Explicit consent is still required.
+    if kind == "sha256":
+        return provider == "virustotal"
     # DNS names cannot be proven public from syntax. The administrator must
     # explicitly attest public, non-confidential scope. No DNS resolution.
     if provider != "virustotal" or kind != "domain":
@@ -122,9 +125,12 @@ def count(value, max_value=2**31-1):
 def vt_summary(payload, kind, value):
     from app.threat_intelligence import normalize
     data=payload["data"]
-    if data["type"]!=("ip_address" if kind=="ip" else "domain") or normalize(kind,data["id"])!=value:
+    expected_type = {"ip":"ip_address","domain":"domain","sha256":"file"}[kind]
+    if data["type"]!=expected_type or normalize(kind,data["id"])!=value:
         raise ValueError("Mismatched indicator")
     attrs=data["attributes"]
+    if kind=="sha256" and "sha256" in attrs and normalize(kind,attrs["sha256"])!=value:
+        raise ValueError("Mismatched file attribute")
     stats=attrs["last_analysis_stats"]
     # Missing is not zero. Require known core counters, keep optional timeout.
     result={k:count(stats[k]) for k in ("malicious","suspicious","harmless","undetected")}
@@ -152,7 +158,7 @@ def fetch_report(provider,kind,value,key,transport=read_json):
     if not key or any(c in key for c in "\r\n"):
         return "auth_error",None
     if provider=="virustotal":
-        endpoint="ip_addresses" if kind=="ip" else "domains"
+        endpoint={"ip":"ip_addresses","domain":"domains","sha256":"files"}[kind]
         req=Request("https://www.virustotal.com/api/v3/"+endpoint+"/"+quote(value,safe=""),
                     headers={"Accept":"application/json","x-apikey":key},method="GET")
     else:
