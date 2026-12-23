@@ -29,6 +29,7 @@ const alias = {
   Refresh: "RefreshCw",
   Time: "Clock3",
   Network: "Network",
+  "Threat intelligence": "ShieldAlert",
 };
 const icon = (k, size = 18) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true">${icons[alias[k] || k] || ""}</svg>`;
@@ -249,7 +250,7 @@ async function api(path, data) {
       {
         401: "Check your email and password.",
         403: "Your role or assignment does not allow this action.",
-        409: path.startsWith("incidents") ? "Incident conflict, invalid transition, or alert already linked. Refresh and review." : path.startsWith("users") ? "Account conflict, unchanged access, or protected self-access. Refresh and check the request." : "Alert changed or transition unavailable. Reopen the alert to refresh.",
+        409: path.startsWith("threat-intelligence") ? "Indicator changed or conflicting entry. Refresh and review." : path.startsWith("incidents") ? "Incident conflict, invalid transition, or alert already linked. Refresh and review." : path.startsWith("users") ? "Account conflict, unchanged access, or protected self-access. Refresh and check the request." : "Alert changed or transition unavailable. Reopen the alert to refresh.",
         422: "Check the submitted fields.",
         502: "Start the API on port 8001 and retry.",
         503: "Backend service unavailable.",
@@ -291,7 +292,7 @@ $("#login").onsubmit = async (e) => {
       esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
-      Monitor: ["Overview", "Events", "Alerts", "Incidents"],
+      Monitor: ["Overview", "Events", "Alerts", "Incidents", "Threat intelligence"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "Analysts"] : ["Analytics"],
@@ -387,6 +388,7 @@ function go(next, fields = {}) {
       Events: "Event explorer",
       Alerts: "Alert queue",
       Incidents: "Incident management",
+      "Threat intelligence": "Threat intelligence",
       Analytics: "Response analytics",
       Analysts: "Analyst activity",
       Users: "User management",
@@ -425,6 +427,9 @@ document.addEventListener("click", (e) => {
     window.scrollTo(0, 0);
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
+  if (b.hasAttribute("data-ioc-add") && isAdmin() && page === "Threat intelligence") editIndicator(false);
+  if (b.hasAttribute("data-ioc-import") && isAdmin() && page === "Threat intelligence") editIndicator(true);
+  if (b.dataset.iocDetails && page === "Threat intelligence") { const item=rows.find(x=>x.id===Number(b.dataset.iocDetails)); if(item) indicatorDetails(item); }
   if (b.dataset.networkAlert && page === "Network") inspect({id:Number(b.dataset.networkAlert)},false,true);
   if (b.hasAttribute("data-new-case") && canWriteCase() && page === "Incidents") newCase();
   if (b.dataset.case && page === "Incidents") inspectCase(Number(b.dataset.case));
@@ -575,6 +580,14 @@ async function showIP(ip) {
       $("#detail").textContent = "Enter a valid IPv4 or IPv6 address.";
       return;
     }
+    let intel = '<span class="muted">Watchlist unavailable for this address.</span>';
+    if (info.normalized) {
+      try {
+        const data=await api("threat-intelligence/lookup?"+new URLSearchParams({kind:"ip",value:info.normalized}));
+        intel=indicatorLookupResult(data);
+      } catch { /* Preserve existing IP inspection if watchlist lookup fails. */ }
+    }
+    if (id !== inspection || !token || !dialog.open) return;
     const matches = devices.filter(
       (d) => ipInfo.get(d.ip)?.normalized === info.normalized,
     );
@@ -600,6 +613,7 @@ async function showIP(ip) {
           .join(", ") || "No match",
       ) +
       (page === "Network" ? ipActivity(info.normalized) : "") +
+      '<h3>Local threat watchlist</h3>' + intel +
       '<p class="note">' +
       (info.scope === "Public"
         ? "Country estimates describe network allocation. VPNs, hosting and mobile gateways can obscure the actual device location."
@@ -1352,6 +1366,90 @@ function insights(a, r) {
 }
 
 const teamRoles = ["admin", "analyst", "viewer"];
+function indicatorLookupResult(data) {
+  const i=data.indicator;
+  return i
+    ? row("Indicator",esc(i.value)) + row("Watchlist state",tag(i.active?"active":"inactive")) +
+      row("Source",esc(i.source)) + row("Confidence",tag(i.confidence)) +
+      '<p class="note">Exact local watchlist entry, not independent proof of malicious activity.</p>'
+    : '<p class="note">No local indicator matches '+esc(data.value)+'. This does not establish safety.</p>';
+}
+function intelligenceList(items) {
+  return card("Exact indicator lookup",
+    '<form id="ioc-lookup" class="tools"><select name="kind" aria-label="Indicator type">'+options(["ip","domain"])+'</select><input name="value" required maxlength="254" aria-label="Indicator value" placeholder="IP address or DNS domain"><button>Look up</button></form><div id="ioc-result" role="status"></div>') +
+    card("Threat watchlist",
+      '<p class="note">Operator-supplied intelligence. Only exact IP and DNS domain matches are supported. No external calls; confidence is supplied by the operator.</p>' +
+      (items.length ? table(["Type","Indicator","Source","Confidence","State","Updated",""],items.slice(0,25).map(x=>[
+        esc(x.kind.toUpperCase()),'<b>'+esc(x.value)+'</b>',esc(x.source),tag(x.confidence),tag(x.active?"active":"inactive"),when(x.updated_at),
+        '<button class="link" data-ioc-details="'+esc(x.id)+'">Details →</button>'
+      ])) : empty("No indicators imported. An administrator can add reviewed entries.")) + teamPager(items),
+      isAdmin()?'<div class="tools"><button data-ioc-import>Import JSON</button><button class="primary" data-ioc-add>Add indicator</button></div>':"") +
+    '<p class="note">CNX-008 evaluates the latest hour of recorded events against indicators that were active when the event occurred and remain active. A match requires analyst review.</p>';
+}
+function bindIntelLookup() {
+  const form=$("#ioc-lookup"), output=$("#ioc-result");
+  if(!form)return;
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const button=form.querySelector("button");button.disabled=true;output.textContent="Checking local watchlist…";
+    try{
+      const result=await api("threat-intelligence/lookup?"+new URLSearchParams(new FormData(form)));
+      if(form.isConnected)output.innerHTML=indicatorLookupResult(result);
+    }catch(err){if(form.isConnected)output.textContent=err.message;}
+    finally{button.disabled=false;}
+  };
+}
+function editIndicator(bulk) {
+  const fields=bulk
+    ? '<label>JSON indicator array<textarea name="json" rows="8" maxlength="180000" required placeholder="[{&quot;kind&quot;:&quot;domain&quot;,&quot;value&quot;:&quot;example.invalid&quot;,&quot;source&quot;:&quot;Authorized validation&quot;,&quot;confidence&quot;:&quot;low&quot;}]"></textarea></label><p class="note">1–100 entries per batch; existing normalized indicators are skipped without overwriting.</p>'
+    : '<label>Type<select name="kind">'+options(["ip","domain"])+'</select></label><label>Indicator<input name="value" required maxlength="254" placeholder="Exact IP or DNS domain"></label><label>Source / provenance<input name="source" required maxlength="160" placeholder="Reviewed feed or internal investigation"></label><label>Confidence<select name="confidence">'+options(["low","medium","high"])+'</select></label><label>Internal note<textarea name="note" maxlength="1000"></textarea></label>';
+  modal(bulk?"Import reviewed indicators":"Add threat indicator",
+    '<form id="ioc-form" class="account-editor">'+fields+'<p class="note">Use authorized sources. Do not enter credentials or classify an address as malicious solely from its location.</p><p class="warn" role="alert"></p><button class="primary" type="submit">'+(bulk?"Import indicators":"Add indicator")+'</button></form>');
+  const id=inspection,form=$("#ioc-form");
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const button=form.querySelector("button[type=submit]");if(button.disabled)return;button.disabled=true;
+    try{
+      const data=Object.fromEntries(new FormData(form));
+      let indicators;
+      if(bulk){
+        try{indicators=JSON.parse(data.json);}catch{throw Error("Enter a valid JSON array.");}
+        if(!Array.isArray(indicators)||indicators.length<1||indicators.length>100)throw Error("Enter 1–100 indicators.");
+      }else indicators=[data];
+      const result=await api("threat-intelligence/import",{indicators});
+      if(id!==inspection||!token||!dialog.open)return;
+      modal("Import result",row("Added",esc(result.accepted))+row("Duplicates skipped",esc(result.duplicates))+
+        '<p class="note">Existing entries were preserved. New entries are eligible for matching from their activation time.</p>');
+      if(page==="Threat intelligence"){offset=0;load();}
+    }catch(err){if(id===inspection&&dialog.open)form.querySelector("[role=alert]").textContent=err.message;}
+    finally{button.disabled=false;}
+  };
+}
+function indicatorDetails(i) {
+  modal("Indicator #"+i.id,
+    row("Type",esc(i.kind))+row("Value",esc(i.value))+row("Source",esc(i.source))+row("Confidence",tag(i.confidence))+
+    row("State",tag(i.active?"active":"inactive"))+row("Created by","User #"+esc(i.created_by))+row("Created",when(i.created_at))+
+    row("Last changed by","User #"+esc(i.updated_by))+row("Last changed",when(i.updated_at))+row("Active since",when(i.active_since))+
+    (i.note?'<h3>Internal note</h3><p>'+esc(i.note)+'</p>':"")+
+    (isAdmin()?'<form id="ioc-access" class="account-editor"><p class="note">'+(i.active?"Disable future matching for this indicator; existing alerts keep their original evidence.":"Re-enable matching for events observed after reactivation.")+'</p><p class="warn" role="alert"></p><button class="primary" type="submit">'+(i.active?"Deactivate indicator":"Reactivate indicator")+'</button></form>':""));
+  const form=$("#ioc-access"),id=inspection;
+  if(form)form.onsubmit=async e=>{
+    e.preventDefault();const btn=form.querySelector("button");btn.disabled=true;
+    try{
+      const next=await api("threat-intelligence/"+i.id+"/access",{active:!i.active,version:i.version});
+      if(id!==inspection||!token||!dialog.open)return;
+      indicatorDetails(next);if(page==="Threat intelligence")load();
+    }catch(err){if(id===inspection&&dialog.open)form.querySelector("[role=alert]").textContent=err.message;}
+    finally{btn.disabled=false;}
+  };
+}
+function matchSection(matches) {
+  return '<h3>Threat intelligence match</h3>'+ (matches?.length ? table(
+    ["Matched indicator","Evidence field / role","Source","Confidence"],
+    matches.map(m=>[esc(m.value),esc(m.field)+'<div class="muted">'+esc(m.role)+'</div>',esc(m.source),tag(m.confidence)]))
+    : '<p class="warn">Match snapshot unavailable.</p>')+
+    '<p class="note">Recorded indicator match at detection time. It is not proof of compromise or attribution.</p>';
+}
 function teamPager(items) {
   return offset || items.length > 25
     ? `<div class="bar pager"><button data-step="-25" ${offset ? "" : "disabled"}>← Previous</button><span>Page ${offset / 25 + 1}</span><button data-step="25" ${items.length > 25 ? "" : "disabled"}>Next →</button></div>`
@@ -1565,6 +1663,10 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Threat intelligence") {
+      const items=await api("threat-intelligence?"+new URLSearchParams({limit:26,offset}));
+      if(id!==seq)return;
+      rows=items; html=intelligenceList(items);
     } else if (page === "Incidents") {
       const params = new URLSearchParams({limit:26,offset});
       if (filters.firstChild) for (const [k,v] of new FormData(filters.firstChild)) if (v) params.set(k,v);
@@ -1619,6 +1721,7 @@ async function load() {
     if (id !== seq) return;
     content.innerHTML = html;
     mount();
+    if (page === "Threat intelligence") bindIntelLookup();
     if (events) bindChart(events);
     if (devices.length === 100 || sensors.length === 100)
       if ($(".geoBox"))
@@ -1700,6 +1803,7 @@ async function inspect(item, success = false, fromFeed = false) {
       row("Trigger time", when(alert.triggered_at)) +
       row("Detected", when(alert.detected_at)) +
       row("Owner", esc(operatorName(alert.assignee_id))) +
+      (alert.rule_id === "CNX-008" ? matchSection(alert.intel_matches) : "") +
       (ev.events.length
         ? table(
             ["Evidence ID", "Event", "Source IP", "Event time"],

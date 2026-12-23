@@ -54,5 +54,13 @@ def with_origins(db, alerts, render):
         .where(SecurityEvent.id.in_([a.trigger_id for a in alerts]))
     )
     triggers = {(r.asset_id, r.id): r for r in rows}
-    return [dict(render(a), origin=origin(a.source_ip, triggers.get((a.asset_id, a.trigger_id))))
-            for a in alerts]
+    result = []
+    for a in alerts:
+        trigger = triggers.get((a.asset_id, a.trigger_id))
+        o = origin(a.source_ip, trigger)
+        if a.rule_id == "CNX-008":
+            # Rule stores only explicitly recorded source fields. A remote TCP
+            # endpoint or DNS query is never reclassified as the source.
+            o.update(ip=address(a.source_ip), basis="rule" if address(a.source_ip) else "missing")
+        result.append(dict(render(a), origin=o))
+    return result

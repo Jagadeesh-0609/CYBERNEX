@@ -9,6 +9,7 @@ from app.detection import scan
 from app.cnx002 import scan_success
 from app.windows_rules import scan_windows
 from app.network_monitor import scan_ids
+from app.threat_intelligence import scan_threats
 
 
 def main():
@@ -36,6 +37,9 @@ def main():
             with Session(engine) as db, db.begin():
                 ids = scan_ids(db)
             print("CNX-007", ids, flush=True)
+            with Session(engine) as db, db.begin():
+                intel = scan_threats(db)
+            print("CNX-008", intel, flush=True)
             if not options.watch:
                 break
             sleep(options.interval)
