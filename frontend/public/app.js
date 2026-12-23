@@ -23,6 +23,7 @@ const alias = {
   Assets: "Monitor",
   Collectors: "Radio",
   Analytics: "ChartNoAxesCombined",
+  "ATT&CK coverage": "ShieldAlert",
   Analysts: "Users",
   Users: "Users",
   "Admin audit": "Activity",
@@ -296,7 +297,7 @@ $("#login").onsubmit = async (e) => {
       Monitor: ["Overview", "Events", "Alerts", "Incidents", "Threat intelligence", "File observations"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
-        isAdmin() ? ["Analytics", "Analysts"] : ["Analytics"],
+        isAdmin() ? ["Analytics", "ATT&CK coverage", "Analysts"] : ["Analytics", "ATT&CK coverage"],
       ...(isAdmin() ? { Administration: ["Users", "Admin audit"] } : {}),
     })
       .map(
@@ -351,7 +352,7 @@ setInterval(() => {
     !busy &&
     !dialog.open &&
     !document.hidden &&
-    ["Overview", "Analytics", "Analysts"].includes(page)
+    ["Overview", "Analytics", "ATT&CK coverage", "Analysts"].includes(page)
   )
     load();
 }, 30000);
@@ -399,6 +400,7 @@ function go(next, fields = {}) {
   period.hidden = $("#pause").hidden = ![
     "Overview",
     "Analytics",
+    "ATT&CK coverage",
     "Analysts",
   ].includes(page);
   pauseLabel();
@@ -1370,6 +1372,48 @@ function insights(a, r) {
   );
 }
 
+const attackLabel = status => ({candidate:"Candidate",context_only:"Context only",unmapped:"Unmapped"}[status] || "Unavailable");
+const attackTrigger = status => ({consistent:"Expected trigger recorded (not full correlation validation)",
+  missing_or_mismatched:"Expected trigger missing or mismatched",not_applicable:"Not applicable"}[status] || "Unavailable");
+function attackLink(t) {
+  const name=esc(t.id+" · "+t.name);
+  return /^T[0-9]{4}(\.[0-9]{3})?$/.test(t.id)
+    ? '<a href="https://attack.mitre.org/techniques/'+t.id.replace(".","/")+'/" target="_blank" rel="noopener noreferrer">'+name+'</a>'
+    : name;
+}
+const attackWrap = value => '<div style="white-space:normal;min-width:150px;overflow-wrap:anywhere">'+value+'</div>';
+function attackSection(a) {
+  if(!a) return '<h3>MITRE ATT&amp;CK context</h3><p class="note">Mapping unavailable.</p>';
+  return '<h3>MITRE ATT&amp;CK context</h3>'+
+    row("Catalogue", "Enterprise v"+esc(a.attack_version)+" · "+esc(a.mapping_version))+
+    row("Rule association",esc(attackLabel(a.status)))+
+    row("Trigger check",esc(attackTrigger(a.trigger_status)))+
+    '<p class="note">'+esc(a.rationale)+'</p>'+
+    (a.techniques.length ? table(["Technique","Tactic / association","Reason"], a.techniques.map(t=>[
+      attackWrap(attackLink(t)),attackWrap(esc(t.tactic)+" · "+esc(attackLabel(t.association))),attackWrap(esc(t.rationale))])) : "")+
+    '<p class="note">Current rule mapping at review time, not proof of an attack or adversary intent. Analyst classification is independent.</p>';
+}
+function attackCoverage(a) {
+  const s=a.summary;
+  const rules=v=>v.length?esc(v.join(", ")):"—";
+  return '<div class="metrics">'+
+    metric("Alerts","Candidate-associated alerts",s.candidate,"Selected period",0)+
+    metric("Alerts","Context-only alerts",s.context_only,"Selected period",1)+
+    metric("Alerts","Unmapped alerts",s.unmapped,"Selected period",2)+
+    metric("Alerts","Distinct catalogue techniques",s.distinct_techniques,"Across known rules, not confirmed",3)+
+    '</div>'+
+    card("Rule catalogue",'<p class="note">Enterprise ATT&amp;CK v'+esc(a.attack_version)+' · '+esc(a.mapping_version)+
+      ' · '+num(s.known_rules)+' known rules: '+num(s.candidate_rules)+' candidate, '+num(s.context_only_rules)+' context only, '+num(s.unmapped_rules)+' unmapped. '+num(s.total)+' alerts detected in this period; all classifications included. Current mappings are applied to historical alerts.</p>'+
+      table(["Rule","Association","Techniques / tactics","Alerts","Rationale"],a.rules.map(r=>[
+        '<strong>'+esc(r.rule_id)+'</strong><br>'+esc(r.title),esc(attackLabel(r.status)),
+        r.techniques.map(t=>attackLink(t)+'<br>'+esc(t.tactic)+' · '+esc(attackLabel(t.association))).join('<hr>')||"—",
+        num(r.alert_count),attackWrap(esc(r.rationale))])))+
+    card("Enterprise tactics",'<p class="note">Counts include alerts associated with each tactic, not confirmed adversary activity. An alert may occur in multiple tactic rows; do not sum these counts. Unmapped tactics do not establish a detection gap or total ATT&amp;CK coverage.</p>'+
+      table(["Tactic","Candidate rules","Context-only rules","Associated alerts"],a.tactics.map(t=>[
+        '<strong>'+esc(t.name)+'</strong><br><span class="muted">'+esc(t.id)+'</span>',
+        rules(t.candidate_rules),rules(t.context_rules),num(t.alert_count)])));
+}
+
 const teamRoles = ["admin", "analyst", "viewer"];
 const providerLabel = name => ({virustotal:"VirusTotal",abuseipdb:"AbuseIPDB"}[name] || name);
 function reputationSummary(c) {
@@ -1758,6 +1802,8 @@ async function load() {
       if (id !== seq) return;
       rows = items;
       html = page === "Users" ? accountList(items) : accountAudit(items);
+    } else if (page === "ATT&CK coverage") {
+      html = attackCoverage(await api("analytics/attack" + q));
     } else if (page === "Analytics") {
       html = insights(
         ...(await Promise.all([
@@ -1882,6 +1928,7 @@ async function inspect(item, success = false, fromFeed = false) {
       row("Trigger time", when(alert.triggered_at)) +
       row("Detected", when(alert.detected_at)) +
       row("Owner", esc(operatorName(alert.assignee_id))) +
+      attackSection(alert.attack) +
       (alert.rule_id === "CNX-008" ? matchSection(alert.intel_matches) : "") +
       (ev.events.length
         ? table(

@@ -36,7 +36,7 @@ const RULES = {
     advice: ["Verify the indicator provenance, confidence and age before escalation.", "Review the original event and matched field. Correlate with independent evidence; apply mitigations only after authorization."]
   },
   "CNX-006": {
-    name: "Windows Security audit log cleared", type: "Potential defense evasion / log tampering",
+    name: "Windows Security audit log cleared", type: "Potential defense impairment / log tampering",
     observation: "An audit log clearance event triggered the rule. The event does not establish who authorized the operation.",
     advice: ["Preserve central copies of event evidence and confirm whether the clearance was approved.", "Review audit log access and escalate unexplained clearance for investigation."]
   }
@@ -156,6 +156,23 @@ export function createAlertPdf({alert:a,evidence,history,people=[],operator,loca
   d.field("Source provenance",basis);
   if(o.event_id)d.field("Trigger event / CYBERNEX evidence ID",present(o.event_id)+" / "+present(o.event_row_id));
   if(o.workstation)d.field("Reported workstation",o.workstation);
+  d.section("MITRE ATT&CK context");
+  const mapping=a.attack;
+  if(!mapping) d.line("Mapping unavailable in this response.");
+  else {
+    const association=v=>({candidate:"Candidate",context_only:"Context only",unmapped:"Unmapped"}[v]||"Unavailable");
+    d.field("Catalogue","Enterprise v"+present(mapping.attack_version)+" / "+present(mapping.mapping_version));
+    d.field("Rule association",association(mapping.status));
+    d.field("Trigger check",({consistent:"Expected trigger recorded; full correlation not validated",
+      missing_or_mismatched:"Expected trigger missing or mismatched",not_applicable:"Not applicable"}[mapping.trigger_status]||"Unavailable"));
+    d.line(mapping.rationale);
+    for(const t of mapping.techniques||[]) {
+      d.field(t.id+" - "+t.name,t.tactic+" / "+association(t.association));
+      d.line(t.rationale);
+      if(/^T[0-9]{4}(\.[0-9]{3})?$/.test(t.id))d.line("https://attack.mitre.org/techniques/"+t.id.replace(".","/")+"/",9);
+    }
+    d.line("Current rule mapping at export time; not proof of an attack or adversary intent. Analyst classification is independent.");
+  }
   if(a.rule_id==="CNX-008") {
     d.section("Threat intelligence match");
     if(!a.intel_matches?.length)d.line("Match snapshot unavailable.");
