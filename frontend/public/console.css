@@ -1563,3 +1563,8 @@ dialog.alert-dialog > .bar {
 @media (max-width: 700px) {
   .team-metrics { grid-template-columns: 1fr; }
 }
+
+.case-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.case-choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.case-choices button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#case-act { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }

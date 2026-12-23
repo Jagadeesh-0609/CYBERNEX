@@ -13,3 +13,5 @@ __all__ = [
     "SecurityEvent"
 ]
 from app.models.alert import DetectionAlert
+
+from app.models.incident import Incident, IncidentAlert, IncidentActivity
