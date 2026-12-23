@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.alert_origin import with_origins
 from app.core.auth import get_db, require_roles
-from app.models import Collector, Role, SecurityEvent, User
+from app.models import Collector, Role, SecurityEvent, User, ThreatMatch
 from app.models.alert import AlertActivity, DetectionAlert
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["Alerts"])
@@ -91,7 +91,11 @@ def assignees(user=Depends(writer), db: Session = Depends(get_db)):
 
 @router.get("/{alert_id}")
 def detail(alert_id: int, user=Depends(reader), db: Session = Depends(get_db)):
-    return with_origins(db, [lookup(db, alert_id)], render)[0]
+    result = with_origins(db, [lookup(db, alert_id)], render)[0]
+    if result["rule_id"] == "CNX-008":
+        match = db.get(ThreatMatch, alert_id)
+        result["intel_matches"] = match.indicators if match else []
+    return result
 
 
 @router.get("/{alert_id}/evidence")

@@ -15,3 +15,5 @@ __all__ = [
 from app.models.alert import DetectionAlert
 
 from app.models.incident import Incident, IncidentAlert, IncidentActivity
+
+from app.models.threat import ThreatIndicator, ThreatMatch
