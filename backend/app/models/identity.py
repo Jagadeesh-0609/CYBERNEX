@@ -5,6 +5,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    JSON,
     String,
     UniqueConstraint,
     text
@@ -88,6 +89,8 @@ class User(Base):
         server_default=text("1")
     )
 
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         nullable=False,
@@ -100,3 +103,15 @@ class User(Base):
         default=utc_now,
         onupdate=utc_now
     )
+
+class UserActivity(Base):
+    """Account administration audit (no credentials or tokens)."""
+    __tablename__ = "user_activity"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", name="fk_user_activity_actor", ondelete="RESTRICT"), nullable=False)
+    target_id: Mapped[int] = mapped_column(ForeignKey("users.id", name="fk_user_activity_target", ondelete="RESTRICT"), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    before_state: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    after_state: Mapped[dict] = mapped_column(JSON, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utc_now)

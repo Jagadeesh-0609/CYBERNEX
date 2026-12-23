@@ -23,6 +23,8 @@ const alias = {
   Collectors: "Radio",
   Analytics: "ChartNoAxesCombined",
   Analysts: "Users",
+  Users: "Users",
+  "Admin audit": "Activity",
   Refresh: "RefreshCw",
   Time: "Clock3",
   Network: "Network",
@@ -61,6 +63,8 @@ let token = "",
   paused = false,
   rows = [],
   busy = false;
+const isAdmin = () => user?.role === "admin";
+const adminPages = ["Users", "Admin audit", "Analysts"];
 const content = $("#content"),
   dialog = $("dialog"),
   filters = $("#filters"),
@@ -244,7 +248,7 @@ async function api(path, data) {
       {
         401: "Check your email and password.",
         403: "Your role or assignment does not allow this action.",
-        409: "Alert changed or transition unavailable. Reopen the alert to refresh.",
+        409: path.startsWith("users") ? "Account conflict, unchanged access, or protected self-access. Refresh and check the request." : "Alert changed or transition unavailable. Reopen the alert to refresh.",
         422: "Check the submitted fields.",
         502: "Start the API on port 8001 and retry.",
         503: "Backend service unavailable.",
@@ -283,13 +287,14 @@ $("#login").onsubmit = async (e) => {
       "</span><div>" +
       esc(user.full_name) +
       "<p>" +
-      esc(user.role) +
+      esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
       Monitor: ["Overview", "Events", "Alerts"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
-        user.role === "admin" ? ["Analytics", "Analysts"] : ["Analytics"],
+        isAdmin() ? ["Analytics", "Analysts"] : ["Analytics"],
+      ...(isAdmin() ? { Administration: ["Users", "Admin audit"] } : {}),
     })
       .map(
         ([title, items]) =>
@@ -356,6 +361,7 @@ const statuses = [
   ],
   levels = ["low", "medium", "high", "critical"];
 function go(next, fields = {}) {
+  if (!user || (adminPages.includes(next) && !isAdmin())) return;
   exp = false;
   detach?.();
   detach = null;
@@ -381,6 +387,8 @@ function go(next, fields = {}) {
       Alerts: "Alert queue",
       Analytics: "Response analytics",
       Analysts: "Analyst activity",
+      Users: "User management",
+      "Admin audit": "Account administration audit",
     }[page] || page;
   period.hidden = $("#pause").hidden = ![
     "Overview",
@@ -415,6 +423,11 @@ document.addEventListener("click", (e) => {
     window.scrollTo(0, 0);
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
+  if (b.hasAttribute("data-create-user") && isAdmin() && page === "Users") editUser();
+  if (b.dataset.manageUser && isAdmin() && page === "Users") {
+    const account = rows.find(x => x.id === Number(b.dataset.manageUser));
+    if (account) editUser(account);
+  }
 });
 function position(data, t) {
   const start = Date.parse(data.from_utc);
@@ -646,7 +659,7 @@ async function inventory(id) {
 const locationName = (s) =>
   s ? [s.name, nation(s.cc)].join(", ") : "Location unset";
 function edit(a) {
-  if (!a) return;
+  if (!a || !isAdmin()) return;
   const choices = sameMachine(a) ? machine.adapters : [];
   const saved = a.saved || {};
   const chosen = preferredAdapter(choices, saved);
@@ -715,6 +728,7 @@ function edit(a) {
     load();
   }
   $("#clear").onclick = () => {
+    if (!isAdmin()) return;
     localStorage.removeItem(key(a));
     reload();
   };
@@ -735,7 +749,7 @@ function edit(a) {
         cfg.family = x.family;
         cfg.address = x.address;
       }
-      if (id !== inspection || !token) return;
+      if (id !== inspection || !token || !isAdmin()) return;
       localStorage.setItem(key(a), JSON.stringify(cfg));
       reload();
     } catch (err) {
@@ -762,10 +776,10 @@ function endpoint(a) {
       .sort(
         (a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at),
       )[0];
-  return `<section class="endpoint"><div class="bar"><small>Selected endpoint</small><button class="plain" data-edit="${a.id}" aria-label="Edit endpoint">${icon("Settings2", 18)}</button></div>
+  return `<section class="endpoint"><div class="bar"><small>Selected endpoint</small>${isAdmin() ? `<button class="plain" data-edit="${a.id}" aria-label="Edit endpoint">${icon("Settings2", 18)}</button>` : ""}</div>
  <div class="host"><i>${icon("Monitor", 23)}</i><select aria-label="Select endpoint" id="pick">${devices.map((d) => `<option value="${d.id}" ${a.id === d.id ? "selected" : ""}>${esc(d.hostname)}</option>`).join("")}</select>${tag(stateOf(a))}</div>
- <div class="spec">${icon("Network")}<div><p>Endpoint IP · ${esc(a.origin)}</p>${a.ip ? ipLink(a.ip) : `<button class="link" data-edit="${a.id}">Choose address +</button>`}</div>${a.ip ? `<button class="plain" data-copy="${esc(a.ip)}" title="Copy IP">${icon("Copy", 16)}</button>` : ""}</div>
- <div class="spec">${icon("MapPin")}<div><p>${a.site ? "Assigned site" : ipInfo.get(a.ip)?.cc ? "IP country · estimate" : "Site location"}</p><button class="link" data-edit="${a.id}">${a.site ? esc(locationName(a.site)) : ipInfo.get(a.ip)?.cc ? locationOf(a.ip) + " · Set city" : "+ Set location"}</button></div></div>
+ <div class="spec">${icon("Network")}<div><p>Endpoint IP · ${esc(a.origin)}</p>${a.ip ? ipLink(a.ip) : isAdmin() ? `<button class="link" data-edit="${a.id}">Choose address +</button>` : "Not configured"}</div>${a.ip ? `<button class="plain" data-copy="${esc(a.ip)}" title="Copy IP">${icon("Copy", 16)}</button>` : ""}</div>
+ <div class="spec">${icon("MapPin")}<div><p>${a.site ? "Assigned site" : ipInfo.get(a.ip)?.cc ? "IP country · estimate" : "Site location"}</p>${isAdmin() ? `<button class="link" data-edit="${a.id}">${a.site ? esc(locationName(a.site)) : ipInfo.get(a.ip)?.cc ? locationOf(a.ip) + " · Set city" : "+ Set location"}</button>` : a.site ? esc(locationName(a.site)) : locationOf(a.ip)}</div></div>
  <div class="spec">${icon("Radio")}<div><p>Last heartbeat or ingestion</p>${recent ? when(recent.last_seen_at) + " · #" + recent.id : "Never seen"}</div></div>
  <button class="endpointEvents" data-filter="${a.id}">View endpoint events ${icon("ArrowRight", 16)}</button></section>`;
 }
@@ -816,7 +830,7 @@ function inspectRecord(item, kind) {
           row("Last contact", when(item.last_seen_at))
         : "") +
       (a
-        ? `<div class="tools"><button data-focus="${a.id}">Locate endpoint</button><button data-edit="${a.id}">Edit site & IP</button></div>`
+        ? `<div class="tools"><button data-focus="${a.id}">Locate endpoint</button>${isAdmin() ? `<button data-edit="${a.id}">Edit site & IP</button>` : ""}</div>`
         : "") +
       "<details><summary>Raw record</summary>" +
       pretty(item) +
@@ -975,7 +989,7 @@ function networkList(items) {
               ipLink(d.ip),
               d.site ? esc(locationName(d.site)) : locationOf(d.ip),
               tag(stateOf(d)),
-              `<button class="link" data-edit="${d.id}">Edit site & IP</button>`,
+              isAdmin() ? `<button class="link" data-edit="${d.id}">Edit site & IP</button>` : "",
             ]),
           )
         : empty("No assets."),
@@ -1046,11 +1060,11 @@ function listing(items) {
               ];
     return [
       ...cells,
-      `${page === "Assets" ? '<button class="link" data-edit="' + x.id + '">Edit site & IP</button>' : ""}<button class="link" data-item="${i}">Details ${icon("ChevronRight", 14)}</button>`,
+      `${page === "Assets" && isAdmin() ? '<button class="link" data-edit="' + x.id + '">Edit site & IP</button>' : ""}<button class="link" data-item="${i}">Details ${icon("ChevronRight", 14)}</button>`,
     ];
   });
   let heading = "";
-  if (page === "Assets")
+  if (page === "Assets" && isAdmin())
     heading =
       '<p class="note">Select Edit site & IP to pin a device or associate a network interface. Site settings are local to this browser.</p>';
   if (page === "Collectors")
@@ -1306,6 +1320,82 @@ function insights(a, r) {
   );
 }
 
+const teamRoles = ["admin", "analyst", "viewer"];
+function teamPager(items) {
+  return offset || items.length > 25
+    ? `<div class="bar pager"><button data-step="-25" ${offset ? "" : "disabled"}>← Previous</button><span>Page ${offset / 25 + 1}</span><button data-step="25" ${items.length > 25 ? "" : "disabled"}>Next →</button></div>`
+    : "";
+}
+function accountList(items) {
+  const list = items.slice(0, 25);
+  const roleLabel = r => ({admin:"Administrator", analyst:"SOC Analyst", viewer:"Viewer"}[r] || r);
+  return '<div class="metrics team-metrics">' + teamRoles.map((r,i) =>
+    metric("Users", roleLabel(r), list.filter(x => x.role === r && x.is_active).length, "Active on this page", i)
+  ).join("") + '</div>' +
+    card("Operator accounts",
+      (list.length ? table(["Operator","Email","Role","Access",""], list.map(x => [
+        '<strong>' + esc(x.full_name) + '</strong>' + (x.id === user.id ? '<span class="muted"> · You</span>' : ""),
+        esc(x.email), tag(x.role), tag(x.is_active ? "active" : "inactive"),
+        x.id === user.id ? '<span class="muted">Protected</span>' : `<button class="link" data-manage-user="${x.id}">Manage access →</button>`
+      ])) : empty("No accounts.")) + teamPager(items),
+      '<button class="primary" data-create-user>Create user</button>') +
+    '<p class="note">Access changes end the affected operator’s sessions. Your own access is protected. Disabled accounts remain in audit history.</p>';
+}
+function accountAudit(items) {
+  const state = x => x ? tag(x.role) + " " + tag(x.is_active ? "active" : "inactive") : "—";
+  return card("Account changes",
+    (items.length ? table(["Time","Action","Actor","Affected account","Before","After"], items.slice(0,25).map(x => [
+      when(x.occurred_at), tag(x.action), "User #" + esc(x.actor_id),
+      '<strong>' + esc(x.after?.full_name || "User") + '</strong><span class="rule-name">#' + esc(x.target_id) + ' · ' + esc(x.after?.email) + '</span>',
+      state(x.before), state(x.after)
+    ])) : empty("No account administration changes recorded yet.")) + teamPager(items)) +
+    '<p class="note">Records successful account creation and access changes. Credentials are never included. This is separate from alert investigation history.</p>';
+}
+function editUser(account) {
+  if (!isAdmin() || account?.id === user.id) return;
+  const creating = !account;
+  const roleOptions = teamRoles.map(r => `<option value="${r}" ${r === (account?.role || "analyst") ? "selected" : ""}>${r}</option>`).join("");
+  modal(creating ? "Create operator account" : "Manage account access",
+    `<form id="account-editor" class="account-editor">
+      ${creating ? '<label>Full name<input name="full_name" required maxlength="120" autocomplete="off"></label><label>Email<input name="email" type="email" maxlength="254" required autocomplete="off"></label><label>Initial password<input name="password" type="password" minlength="15" maxlength="128" required autocomplete="new-password"><small class="muted">15–128 characters. Share securely with the account owner.</small></label>' :
+        '<div class="inspect"><b>' + esc(account.full_name) + '</b></div><p class="muted">' + esc(account.email) + '</p>'}
+      <label>Role<select name="role">${roleOptions}</select></label>
+      ${creating ? "" : '<label>Access<select name="active"><option value="true" ' + (account.is_active ? "selected" : "") + '>Active</option><option value="false" ' + (!account.is_active ? "selected" : "") + '>Disabled</option></select></label><p class="note">Changing role or status revokes existing sessions. Historical assignments are preserved.</p>'}
+      <p role="alert" class="warn"></p><button class="primary" type="submit">${creating ? "Create account" : "Save access"}</button>
+    </form>`);
+  const form = $("#account-editor"), id = inspection;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (!isAdmin() || id !== inspection || form.dataset.saving) return;
+    const d = new FormData(form), role = d.get("role"), active = d.get("active") === "true";
+    if (!creating && role === account.role && active === account.is_active) {
+      form.querySelector("[role=alert]").textContent = "No access changes selected.";
+      return;
+    }
+    if (role === "admin" && (creating || account.role !== "admin") && !confirm("Grant full administrator access?")) return;
+    if (!creating && !confirm("Change this account’s access and end existing sessions?")) return;
+    const payload = creating ? {full_name:d.get("full_name"), email:d.get("email"), password:d.get("password"), role} :
+      {version:account.version, role, is_active:active};
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    form.dataset.saving = "1";
+    try {
+      await api(creating ? "users" : "users/" + account.id + "/access", payload);
+      form.reset();
+      if (!token || id !== inspection) return;
+      dialog.close();
+      if (creating) offset = 0;
+      load();
+    } catch (err) {
+      if (id === inspection && dialog.open) form.querySelector("[role=alert]").textContent = err.message;
+    } finally {
+      if (creating) form.elements.password.value = "";
+      btn.disabled = false;
+      delete form.dataset.saving;
+    }
+  };
+}
+
 async function load() {
   const id = ++seq,
     h = period.value,
@@ -1335,6 +1425,12 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Users" || page === "Admin audit") {
+      if (!isAdmin()) throw Error("Administrator access required.");
+      const items = await api((page === "Users" ? "users" : "users/activity") + "?limit=26&offset=" + offset);
+      if (id !== seq) return;
+      rows = items;
+      html = page === "Users" ? accountList(items) : accountAudit(items);
     } else if (page === "Analytics") {
       html = insights(
         ...(await Promise.all([

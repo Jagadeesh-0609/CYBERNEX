@@ -1552,3 +1552,14 @@ dialog.alert-dialog > .bar {
   .alert-summary-tags { justify-content: flex-start; }
   .alert-dialog .row > :first-child { min-width: 0; }
 }
+
+/* Account management, aligned with the existing console palette. */
+.team-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.account-editor { display: grid; gap: 14px; }
+.account-editor label { display: grid; gap: 6px; }
+.account-editor select, .account-editor input { width: 100%; }
+.account-editor small { line-height: 1.4; }
+.account-editor [role="alert"] { margin: 0; }
+@media (max-width: 700px) {
+  .team-metrics { grid-template-columns: 1fr; }
+}

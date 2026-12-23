@@ -104,7 +104,7 @@ def login(
         db.refresh(user)
 
     try:
-        token = create_access_token(user.id)
+        token = create_access_token(user.id, user.version)
 
     except RuntimeError:
         raise HTTPException(
@@ -123,7 +123,8 @@ def login(
             full_name=user.full_name,
             email=user.email,
             role=role.name,
-            is_active=user.is_active
+            is_active=user.is_active,
+            version=user.version
         )
     )
 
@@ -167,7 +168,8 @@ def list_users(
             full_name=user.full_name,
             email=user.email,
             role=role.name,
-            is_active=user.is_active
+            is_active=user.is_active,
+            version=user.version
         )
         for user, role in results
     ]
