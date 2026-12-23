@@ -15,7 +15,7 @@ def test_cnx001_ingestion_to_alert_and_replay(
     client, engine = soc_api
     assert engine.dialect.name == "sqlite"
     assert engine.url.database in (None, "", ":memory:")
-    registration, key_headers = collector_factory()
+    registration, key_header = collector_factory()
     collector = registration["collector"]
     asset_id = collector["asset_id"]
     reader = headers_for("analyst")
@@ -41,7 +41,7 @@ def test_cnx001_ingestion_to_alert_and_replay(
 
     def submit(batch, expected):
         response = client.post(
-            "/api/v1/events/batch", headers=key_headers, json={"events": batch}
+            "/api/v1/events/batch", headers=key_header, json={"events": batch}
         )
         assert response.status_code == 200
         data = response.json()
