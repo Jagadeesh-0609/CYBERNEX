@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.alert_origin import with_origins
 from app.core.auth import get_db, require_roles
 from app.models import Collector, Role, SecurityEvent, User
 from app.models.alert import AlertActivity, DetectionAlert
@@ -73,9 +74,9 @@ def list_alerts(asset_id: int | None = Query(None, gt=0), status: Status | None 
                           (DetectionAlert.assignee_id, assignee_id)):
         if value is not None:
             query = query.where(column == value)
-    return [render(a) for a in db.scalars(query.order_by(
+    return with_origins(db, db.scalars(query.order_by(
         DetectionAlert.detected_at.desc(), DetectionAlert.id.desc()
-    ).offset(offset).limit(limit))]
+    ).offset(offset).limit(limit)), render)
 
 
 def eligible():
@@ -90,7 +91,7 @@ def assignees(user=Depends(writer), db: Session = Depends(get_db)):
 
 @router.get("/{alert_id}")
 def detail(alert_id: int, user=Depends(reader), db: Session = Depends(get_db)):
-    return render(lookup(db, alert_id))
+    return with_origins(db, [lookup(db, alert_id)], render)[0]
 
 
 @router.get("/{alert_id}/evidence")

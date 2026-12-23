@@ -1,0 +1,52 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createAlertPdf, ruleTitle } from "./public/report.mjs";
+
+const at="2026-12-23T06:32:09Z";
+const event={id:12056,record_id:5123626,event_id:4720,collector_id:7,computer:"LAB-ENDPOINT",channel:"Security",provider:"Microsoft-Windows-Security-Auditing",event_time:"2026-12-23T05:57:54Z",received_at:"2026-12-23T06:31:58Z",event_data:{Password:"NEVER_INCLUDE_SECRET"}};
+export const sample={
+  demo:true,
+  alert:{id:1,version:3,rule_id:"CNX-003",severity:"medium",status:"resolved",classification:"true_positive",assignee_id:1,asset_id:1,target:"demo_test_account",first_at:event.event_time,triggered_at:event.event_time,detected_at:at,origin:{endpoint:event.computer,ip:null,basis:"missing",event_id:4720,event_row_id:event.id}},
+  evidence:{events:[event],missing_ids:[]},
+  history:[
+    {version:1,action:"acknowledge",actor_id:1,occurred_at:at,note:"DEMONSTRATION ONLY: alert reviewed as part of a controlled test.",before:{status:"open",assignee_id:null},after:{status:"acknowledged",assignee_id:1}},
+    {version:2,action:"investigate",actor_id:1,occurred_at:at,note:"Verified the test account against the lab change request.",before:{status:"acknowledged",assignee_id:1},after:{status:"investigating",assignee_id:1}},
+    {version:3,action:"resolve",actor_id:1,occurred_at:at,note:"The rule correctly detected authorized test activity. No malicious incident established.",before:{status:"investigating",assignee_id:1},after:{status:"resolved",assignee_id:1}}
+  ],
+  people:[{id:1,full_name:"Demonstration analyst"}],operator:{id:1,full_name:"Demonstration analyst"},generatedAt:"2026-12-23T07:00:00Z"
+};
+const pdf=x=>Buffer.from(createAlertPdf(x)).toString("ascii");
+test("valid PDF, evidence, recommendations, notes and no raw payload secrets",()=>{
+  const v=pdf(sample);
+  assert.ok(v.startsWith("%PDF-1.4"));
+  assert.match(v,/Potential unauthorized account creation/);
+  assert.match(v,/5123626/);
+  assert.match(v,/DEMONSTRATION ONLY/);
+  assert.match(v,/Recommendations only/);
+  assert.doesNotMatch(v,/NEVER_INCLUDE_SECRET/);
+  const xref=Number(v.match(/startxref\n(\d+)/)[1]);assert.equal(v.slice(xref,xref+4),"xref");
+});
+test("all supported detection rules",()=>{
+  for(let n=1;n<=6;n++)assert.match(pdf({...sample,alert:{...sample.alert,rule_id:"CNX-00"+n}}),/Potential /);
+});
+test("public estimates versus private and conflicting source evidence",()=>{
+  const a={...sample.alert,origin:{...sample.alert.origin,ip:"192.168.52.128",basis:"rule"}};
+  const v=pdf({...sample,alert:a,location:{scope:"Private",country:"Never use"}});
+  assert.match(v,/192\.168\.52\.128/);assert.match(v,/Private network; no public geolocation/);assert.doesNotMatch(v,/Never use/);
+  assert.match(pdf({...sample,alert:{...a,origin:{...a.origin,ip:"8.8.8.8"}},location:{scope:"Public",country:"United States"}}),/United States/);
+  const c=pdf({...sample,alert:{...a,source_ip:"8.8.8.8",origin:{basis:"conflict",ip:null}}});assert.match(c,/Conflicting IPs/);assert.doesNotMatch(c,/8\.8\.8\.8/);
+});
+test("empty evidence, missing references and pending classification",()=>{
+  const v=pdf({...sample,alert:{...sample.alert,classification:null},evidence:{events:[],missing_ids:[123456]},history:[]});
+  assert.match(v,/Pending analyst decision/);assert.match(v,/123456/);assert.match(v,/No analyst actions/);
+});
+test("long and hostile notes are safely escaped and paginated",()=>{
+  const v=pdf({...sample,history:Array.from({length:100},(_,i)=>({...sample.history[0],version:i+1,note:"(note) \\ control "+ "X".repeat(1500)+" తెలుగు"}))});
+  assert.match(v,/\\\(note\\\)/);assert.match(v,/\[U\+0C/);
+  assert.ok(Number(v.match(/\/Count (\d+)/)[1])>10);
+});
+
+test("all rule titles are readable and unknown rules fall back",()=>{
+  for(let n=1;n<=6;n++)assert.notEqual(ruleTitle("CNX-00"+n),"Detection alert");
+  assert.equal(ruleTitle("unknown"),"Detection alert");
+});
