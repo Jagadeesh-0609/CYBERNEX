@@ -2,7 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger, DateTime, ForeignKey, Integer,
-    JSON, String, UniqueConstraint
+    JSON, String, UniqueConstraint, Index
 )
 from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,6 +20,7 @@ class SecurityEvent(Base):
             "fingerprint",
             name="uq_security_events_fingerprint"
         ),
+        Index("ix_security_events_analytics", "event_time", "channel", "provider", "event_id"),
     )
 
     id: Mapped[int] = mapped_column(
@@ -94,3 +95,18 @@ class SecurityEvent(Base):
         nullable=False,
         default=dict
     )
+
+class EventSecondCount(Base):
+    """Derived counts; raw SecurityEvent rows remain the authoritative evidence."""
+    __tablename__ = "event_second_counts"
+
+    bucket_start: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=0), "mysql"), primary_key=True
+    )
+    collector_id: Mapped[int] = mapped_column(
+        ForeignKey("collectors.id", ondelete="RESTRICT"), primary_key=True
+    )
+    channel: Mapped[str] = mapped_column(String(100), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(255), primary_key=True)
+    event_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    n: Mapped[int] = mapped_column(BigInteger, nullable=False)
