@@ -3,12 +3,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, distinct, extract, func, select
+from sqlalchemy import and_, case, distinct, extract, func, literal, null, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from app.attack import coverage
 from app.core.auth import get_db, require_roles
-from app.models import Asset, Collector, SecurityEvent as E
+from app.models import Asset, Collector, EventSecondCount as S, SecurityEvent as E
 from app.models.alert import AlertActivity as H, DetectionAlert as A
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["Security Analytics"],
@@ -66,26 +66,75 @@ def overview(user=Depends(reader), db: Session = Depends(get_db)):
                 unassigned_outstanding=count(db, A, A.status.in_(ACTIVE), A.assignee_id.is_(None)))
 
 
+def event_summary_statement(start, now, interval):
+    """Use exact full-second counts and raw evidence only for fractional edges."""
+    parts = ["year", "month", "day"] + (["hour"] if interval == "hour" else [])
+    full_start = start.replace(microsecond=0)
+    if start.microsecond:
+        full_start += timedelta(seconds=1)
+    full_end = now.replace(microsecond=0)
+    raw_fields = [extract(part, E.event_time).label("bucket_" + part) for part in parts]
+    rollup_fields = [extract(part, S.bucket_start).label("bucket_" + part) for part in parts]
+    if full_start >= full_end:
+        edges = and_(E.event_time >= start, E.event_time < now)
+    else:
+        edges = or_(and_(E.event_time >= start, E.event_time < full_start),
+                    and_(E.event_time >= full_end, E.event_time < now))
+    raw = (select(*raw_fields, E.channel, E.provider, E.event_id, func.count().label("n"))
+           .where(edges).group_by(*raw_fields, E.channel, E.provider, E.event_id))
+    complete = (select(*rollup_fields, S.channel, S.provider, S.event_id, func.sum(S.n).label("n"))
+                .where(S.bucket_start >= full_start, S.bucket_start < full_end)
+                .group_by(*rollup_fields, S.channel, S.provider, S.event_id))
+    # Read both sources in a single consistent statement, never double count a
+    # boundary second. Recover all UTC buckets, channel counts and top events.
+    counts = union_all(raw, complete).cte("event_counts")
+    bucket = [counts.c["bucket_" + p] for p in parts]
+    empty_bucket = [null().label("bucket_" + p) for p in parts]
+    n = func.sum(counts.c.n).label("n")
+    auth = (counts.c.channel == "Security") & (counts.c.provider == AUDIT)
+
+    timeline = select(
+        literal("timeline").label("kind"), *bucket,
+        null().label("channel"), null().label("provider"), null().label("event_id"),
+        n, func.sum(case((auth & (counts.c.event_id == 4624), counts.c.n), else_=0)).label("ok"),
+        func.sum(case((auth & (counts.c.event_id == 4625), counts.c.n), else_=0)).label("failed"),
+    ).group_by(*bucket)
+    channels = select(
+        literal("channel"), *empty_bucket,
+        counts.c.channel, null().label("provider"), null().label("event_id"),
+        n, null().label("ok"), null().label("failed"),
+    ).group_by(counts.c.channel)
+    top = (select(
+        literal("top").label("kind"), *empty_bucket,
+        counts.c.channel, counts.c.provider, counts.c.event_id, n,
+        null().label("ok"), null().label("failed"),
+    ).group_by(counts.c.channel, counts.c.provider, counts.c.event_id)
+           .order_by(n.desc(), counts.c.channel, counts.c.provider, counts.c.event_id)
+           .limit(10).subquery("top_events"))
+    # SQL, not Python, applies the database's string collation for ties.
+    # The outer order preserves the top-event ordering after UNION ALL.
+    summary = union_all(timeline, channels, select(top)).subquery("event_summary")
+    return select(summary).order_by(summary.c.kind, summary.c.n.desc(),
+                                    summary.c.channel, summary.c.provider, summary.c.event_id)
+
+
 @router.get("/events")
 def events(hours: int = Query(24, ge=1, le=720), interval: Literal["hour", "day"] = "hour",
            user=Depends(reader), db: Session = Depends(get_db)):
     """Event-time counts for a rolling window, with UTC calendar buckets."""
     now = clock()
     start = now - timedelta(hours=hours)
-    bounds = (E.event_time >= start, E.event_time < now)
-    parts = ["year", "month", "day"]
-    if interval == "hour":
-        parts.append("hour")
-    fields = [extract(p, E.event_time) for p in parts]
-    auth = (E.channel == "Security") & (E.provider == AUDIT)
-    success = func.sum(case((auth & (E.event_id == 4624), 1), else_=0))
-    failure = func.sum(case((auth & (E.event_id == 4625), 1), else_=0))
-    rows = db.execute(select(*fields, func.count(), success, failure)
-                      .where(*bounds).group_by(*fields))
-    buckets = {}
-    for row in rows:
-        stamp = datetime(*(int(x) for x in row[:-3]))
-        buckets[stamp] = tuple(int(x) for x in row[-3:])
+    parts = ["year", "month", "day"] + (["hour"] if interval == "hour" else [])
+    buckets, by_channel, top_events = {}, {}, []
+    for row in db.execute(event_summary_statement(start, now, interval)).mappings():
+        if row["kind"] == "timeline":
+            stamp = datetime(*(int(row["bucket_" + part]) for part in parts))
+            buckets[stamp] = (int(row["n"]), int(row["ok"]), int(row["failed"]))
+        elif row["kind"] == "channel":
+            by_channel[row["channel"]] = int(row["n"])
+        else:
+            top_events.append(dict(channel=row["channel"], provider=row["provider"],
+                                   event_id=row["event_id"], count=int(row["n"])))
     step = timedelta(hours=1) if interval == "hour" else timedelta(days=1)
     cursor = start.replace(minute=0, second=0, microsecond=0)
     if interval == "day":
@@ -98,12 +147,8 @@ def events(hours: int = Query(24, ge=1, le=720), interval: Literal["hour", "day"
         cursor += step
     totals = {k: sum(row[k] for row in timeline)
               for k in ("events", "successful_logons", "failed_logons")}
-    top = db.execute(select(E.channel, E.provider, E.event_id, func.count().label("n"))
-                     .where(*bounds).group_by(E.channel, E.provider, E.event_id)
-                     .order_by(func.count().desc(), E.channel, E.provider, E.event_id).limit(10))
     return dict(**period(now, hours), interval=interval, totals=totals,
-                by_channel=grouped(db, E.channel, *bounds), timeline=timeline,
-                top_events=[dict(channel=c, provider=p, event_id=i, count=n) for c,p,i,n in top])
+                by_channel=by_channel, timeline=timeline, top_events=top_events)
 
 
 @router.get("/alerts")

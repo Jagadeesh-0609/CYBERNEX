@@ -1,5 +1,8 @@
 import hashlib
 import json
+import logging
+import random
+import time
 
 from datetime import datetime, timezone
 from typing import Annotated
@@ -7,11 +10,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.auth import UserView, get_db, require_roles
 from app.core.collector_auth import get_current_collector
-from app.models import Collector, SecurityEvent
+from app.models import Asset, Collector, SecurityEvent
 from app.models.identity import utc_now
 from app.file_telemetry import CHANNEL, PROVIDER, is_file_event, validate_fields
 
@@ -20,6 +24,9 @@ router = APIRouter(
     prefix="/api/v1/events",
     tags=["Security Events"]
 )
+
+logger = logging.getLogger(__name__)
+MAX_INGEST_ATTEMPTS = 3
 
 reader_required = require_roles(
     "admin", "analyst", "viewer"
@@ -130,29 +137,60 @@ def ingest_events(
     ),
     db: Session = Depends(get_db)
 ):
-    collector = db.scalar(
-        select(Collector)
-        .where(
-            Collector.id == authenticated_collector.id
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
+    # Authentication performs a consistent read in this request's session.
+    # End that read-only transaction before locking the collector, otherwise
+    # MySQL REPEATABLE READ could reuse a snapshot from before a competing
+    # request committed. The IDS import endpoint uses the same path.
+    collector_id = authenticated_collector.id
+    token_hash = authenticated_collector.token_hash
+    fingerprints = [make_fingerprint(event) for event in batch.events]
+    dialect = db.get_bind().dialect.name
+    db.rollback()
 
-    if collector is None or not collector.is_active:
+    for attempt in range(MAX_INGEST_ATTEMPTS):
+        try:
+            return _persist_batch(db, batch, collector_id, token_hash, fingerprints)
+        except DBAPIError as exc:
+            code = retryable_mysql_error(dialect, exc)
+            db.rollback()
+            if code is None or attempt + 1 >= MAX_INGEST_ATTEMPTS:
+                raise
+            # Retry the entire rolled-back transaction, not just the insert.
+            logger.warning("Ingestion transaction retry: MySQL error %d (attempt %d/%d)",
+                           code, attempt + 2, MAX_INGEST_ATTEMPTS)
+            time.sleep(0.025 * 2**attempt + random.uniform(0, 0.025))
+        except HTTPException:
+            db.rollback()
+            raise
+
+
+def retryable_mysql_error(dialect: str, exc: DBAPIError) -> int | None:
+    # Do not retry disconnected or ambiguous commit failures.
+    if dialect not in ("mysql", "mariadb") or exc.connection_invalidated:
+        return None
+    args = getattr(exc.orig, "args", ())
+    code = args[0] if args else None
+    return code if isinstance(code, int) and code in (1205, 1213) else None
+
+
+def _persist_batch(db, batch, collector_id, token_hash, fingerprints):
+    # Serialize writes for a single collector using its exact primary key.
+    # Different collectors need not lock overlapping fingerprint index gaps.
+    collector = db.scalar(
+        select(Collector).where(Collector.id == collector_id)
+        .with_for_update().execution_options(populate_existing=True)
+    )
+    if (collector is None or not collector.is_active
+            or collector.token_hash != token_hash
+            or not db.scalar(select(Asset.is_active).where(Asset.id == collector.asset_id))):
         raise HTTPException(
             status_code=401,
-            detail="Collector is inactive.",
+            detail="Invalid collector credentials.",
             headers={"WWW-Authenticate": "APIKey"}
         )
 
-    collector_id = collector.id
-
-    fingerprints = [
-        make_fingerprint(event)
-        for event in batch.events
-    ]
-
+    # The first nonlocking read follows the collector lock, establishing a
+    # fresh snapshot. The unique collector/fingerprint constraint is retained.
     existing = set(
         db.scalars(
             select(SecurityEvent.fingerprint)
@@ -160,7 +198,6 @@ def ingest_events(
                 SecurityEvent.collector_id == collector_id,
                 SecurityEvent.fingerprint.in_(fingerprints)
             )
-            .with_for_update()
         ).all()
     )
 
