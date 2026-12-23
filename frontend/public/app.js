@@ -19,6 +19,7 @@ const alias = {
   Overview: "LayoutDashboard",
   Events: "Activity",
   Alerts: "ShieldAlert",
+  Incidents: "FolderSearch",
   Assets: "Monitor",
   Collectors: "Radio",
   Analytics: "ChartNoAxesCombined",
@@ -248,7 +249,7 @@ async function api(path, data) {
       {
         401: "Check your email and password.",
         403: "Your role or assignment does not allow this action.",
-        409: path.startsWith("users") ? "Account conflict, unchanged access, or protected self-access. Refresh and check the request." : "Alert changed or transition unavailable. Reopen the alert to refresh.",
+        409: path.startsWith("incidents") ? "Incident conflict, invalid transition, or alert already linked. Refresh and review." : path.startsWith("users") ? "Account conflict, unchanged access, or protected self-access. Refresh and check the request." : "Alert changed or transition unavailable. Reopen the alert to refresh.",
         422: "Check the submitted fields.",
         502: "Start the API on port 8001 and retry.",
         503: "Backend service unavailable.",
@@ -290,7 +291,7 @@ $("#login").onsubmit = async (e) => {
       esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
-      Monitor: ["Overview", "Events", "Alerts"],
+      Monitor: ["Overview", "Events", "Alerts", "Incidents"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "Analysts"] : ["Analytics"],
@@ -385,6 +386,7 @@ function go(next, fields = {}) {
       Network: "Network atlas",
       Events: "Event explorer",
       Alerts: "Alert queue",
+      Incidents: "Incident management",
       Analytics: "Response analytics",
       Analysts: "Analyst activity",
       Users: "User management",
@@ -399,7 +401,7 @@ function go(next, fields = {}) {
   filters.innerHTML =
     page === "Events" || page === "Alerts"
       ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
-      : "";
+      : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
   if (filters.firstChild) {
     for (const [k, v] of Object.entries(fields))
       if (v) filters.firstChild.elements[k].value = v;
@@ -423,6 +425,9 @@ document.addEventListener("click", (e) => {
     window.scrollTo(0, 0);
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
+  if (b.hasAttribute("data-new-case") && canWriteCase() && page === "Incidents") newCase();
+  if (b.dataset.case && page === "Incidents") inspectCase(Number(b.dataset.case));
+  if (b.dataset.caseAlert && dialog.open) inspect({id:Number(b.dataset.caseAlert)},false,true);
   if (b.hasAttribute("data-create-user") && isAdmin() && page === "Users") editUser();
   if (b.dataset.manageUser && isAdmin() && page === "Users") {
     const account = rows.find(x => x.id === Number(b.dataset.manageUser));
@@ -1396,6 +1401,112 @@ function editUser(account) {
   };
 }
 
+const canWriteCase = () => Boolean(user && ["admin","analyst"].includes(user.role));
+const caseCode = id => "INC-" + String(id).padStart(5,"0");
+function caseList(items) {
+  const shown=items.slice(0,25);
+  return '<div class="metrics">' + ["open","investigating","resolved","closed"].map((s,i)=>
+    metric("Incidents",s[0].toUpperCase()+s.slice(1),shown.filter(x=>x.status===s).length,"On this page",i)
+  ).join("") + '</div>' + card("Incident register",
+    (shown.length ? table(["Case / title","Severity","Status","Owner","Alerts","Updated",""],shown.map(c=>[
+      '<strong>'+esc(caseCode(c.id))+'</strong><span class="rule-name">'+esc(c.title)+'</span>',
+      tag(c.severity),tag(c.status),esc(c.owner_name),num(c.alert_count),when(c.updated_at),
+      `<button class="link" data-case="${c.id}">Open case →</button>`
+    ])) : empty("No matching incidents.")) + teamPager(items),
+    canWriteCase() ? '<button class="primary" data-new-case>New incident</button>' : "") +
+    '<p class="note">Incidents group existing alerts and preserve their source evidence. Alert lifecycle and incident lifecycle are separate.</p>';
+}
+function parseAlertIds(raw) {
+  const ids = raw.split(/[,\s]+/).filter(Boolean).map(x=>/^\d+$/.test(x) ? +x : NaN);
+  if (!ids.length || ids.length>50 || ids.some(x=>!Number.isSafeInteger(x) || x<1) || new Set(ids).size!==ids.length)
+    throw Error("Enter 1–50 distinct positive alert IDs.");
+  return ids;
+}
+function newCase(alert=null) {
+  if (!canWriteCase()) return;
+  modal("Create incident", `<form id="inc-create" class="account-editor">
+    <label>Incident title<input name="title" maxlength="160" required value="${alert?esc(ruleTitle(alert.rule_id)):""}"></label>
+    <label>Observations<textarea name="description" maxlength="2000" required placeholder="Describe why these alerts belong to the same incident."></textarea></label>
+    <label>Priority / severity<select name="severity">${levels.map(x=>`<option ${x===(alert?.severity||"medium")?"selected":""}>${x}</option>`).join("")}</select></label>
+    <div id="recent-alerts" class="note">Loading recent alerts…</div>
+    <label>Linked alert IDs<input name="alert_ids" required maxlength="1000" placeholder="Example: 12, 15" value="${alert?alert.id:""}"><small>Choose recent alerts or enter known numeric alert IDs separated by commas.</small></label>
+    <p role="alert" class="warn"></p><button type="submit" class="primary">Create incident</button></form>`);
+  const form=$("#inc-create"), id=inspection;
+  api("alerts?limit=10").then(alerts=>{
+    if(id!==inspection||!dialog.open)return;
+    const region=$("#recent-alerts");
+    region.innerHTML=alerts.length?'<small>Recent recorded alerts</small><div class="case-choices">'+alerts.map(a=>`<button type="button" data-pick-id="${a.id}">#${a.id} · ${esc(a.rule_id)} · ${esc(a.target)}</button>`).join("")+'</div>':"No recent alerts. Enter an existing alert ID.";
+    region.querySelectorAll("[data-pick-id]").forEach(btn=>btn.onclick=()=>{
+      const field=form.elements.alert_ids;
+      const values=field.value.split(/[,\s]+/).filter(Boolean);
+      if(!values.includes(btn.dataset.pickId)) values.push(btn.dataset.pickId);
+      field.value=values.join(", ");
+    });
+  }).catch(()=>{if(id===inspection&&dialog.open) $("#recent-alerts").textContent="Recent alerts unavailable. Enter known IDs.";});
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const btn=form.querySelector("button[type=submit]");
+    if(btn.disabled||!canWriteCase())return;
+    btn.disabled=true;
+    try {
+      const d=new FormData(form);
+      const result=await api("incidents",{title:d.get("title"),description:d.get("description"),severity:d.get("severity"),alert_ids:parseAlertIds(d.get("alert_ids"))});
+      if(id!==inspection||!token)return;
+      dialog.close();go("Incidents");inspectCase(result.id);
+    }catch(err){if(id===inspection&&dialog.open)form.querySelector("[role=alert]").textContent=err.message;}
+    finally{btn.disabled=false;}
+  };
+}
+const caseStatus = {open:["investigating"],investigating:["resolved"],resolved:["closed","investigating"],closed:["investigating"]};
+async function inspectCase(caseId) {
+  modal(caseCode(caseId),"Loading incident…");
+  dialog.classList.add("alert-dialog");
+  const id=inspection, body=$("#detail"), path="incidents/"+caseId;
+  try {
+    const [c,history,people]=await Promise.all([api(path),api(path+"/history?limit=50"),isAdmin()?api("alerts/assignees"):[]]);
+    if(id!==inspection||!dialog.open||!token)return;
+    await enrich(c.alerts.map(alertIP));
+    if(id!==inspection||!dialog.open||!token)return;
+    body.innerHTML='<section class="alert-summary"><div><small>'+esc(caseCode(c.id))+'</small><h2>'+esc(c.title)+'</h2></div><div>'+tag(c.severity)+' '+tag(c.status)+'</div></section>'+
+      row("Owner",esc(c.owner_name))+row("Opened",when(c.created_at))+row("Last updated",when(c.updated_at))+
+      '<h3>Observations</h3><p class="case-description">'+esc(c.description)+'</p>'+
+      '<h3>Linked alerts ('+c.alert_count+')</h3>'+
+      table(["Alert / rule","Severity","Source","Status",""],c.alerts.map(a=>[
+        '#'+a.id+' · '+esc(a.rule_id),tag(a.severity),sourceText(a),tag(a.status),
+        `<button class="link" data-case-alert="${a.id}">Review →</button>`
+      ]))+
+      '<h3>Investigation history · latest '+history.length+'</h3>'+
+      '<ol class="action-timeline">'+history.map(h=>'<li><div class="action-meta"><strong>'+esc(h.action.replaceAll("_"," "))+'</strong><span>'+esc(when(h.occurred_at))+'</span></div><span class="muted">'+esc(h.actor_name)+'</span>'+
+        (h.before?.status!==h.after.status&&h.before?'<div>'+esc(h.before.status)+' → '+esc(h.after.status)+'</div>':"")+
+        (h.before?.owner_id!==h.after.owner_id&&h.before?'<div>Owner #'+esc(h.before.owner_id)+' → #'+esc(h.after.owner_id)+'</div>':"")+
+        (h.before?.severity!==h.after.severity&&h.before?'<div>'+esc(h.before.severity)+' → '+esc(h.after.severity)+'</div>':"")+
+        (h.action==="link"?'<div>Linked alert IDs: '+esc(h.after.alert_ids.join(", "))+'</div>':"")+
+        (h.note?'<p>'+esc(h.note)+'</p>':"")+'</li>').join("")+'</ol>';
+    if(!canWriteCase()||(!isAdmin()&&c.owner_id!==user.id))return;
+    const actions=["note","status",...(c.status==="closed"?[]:["severity","link",...(isAdmin()?["assign"]:[])])];
+    body.insertAdjacentHTML("beforeend",`<form id="case-act" class="account-editor"><label>Action<select name="action">${options(actions)}</select></label><label data-field="status">New status<select name="status">${options(caseStatus[c.status])}</select></label><label data-field="severity">Severity<select name="severity">${options(levels)}</select></label><label data-field="assign">New owner<select name="owner_id">${people.map(p=>`<option value="${p.id}">${esc(p.full_name)}</option>`).join("")}</select></label><label data-field="link">Additional alert IDs<input name="alert_ids" maxlength="1000" placeholder="Example: 12, 15"></label><label>Investigation note / rationale<textarea name="note" required maxlength="2000"></textarea></label><p role="alert" class="warn"></p><button class="primary" type="submit">Record action</button></form>`);
+    const form=$("#case-act");
+    const fields=()=>form.querySelectorAll("[data-field]").forEach(label=>label.hidden=label.dataset.field!==form.elements.action.value);
+    form.elements.action.onchange=fields;fields();
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const btn=form.querySelector("button[type=submit]");if(btn.disabled)return;
+      btn.disabled=true;
+      try{
+        const d=new FormData(form), action=d.get("action"), data={action,version:c.version,note:d.get("note")};
+        if(action==="status")data.status=d.get("status");
+        if(action==="severity")data.severity=d.get("severity");
+        if(action==="assign")data.owner_id=Number(d.get("owner_id"));
+        if(action==="link")data.alert_ids=parseAlertIds(d.get("alert_ids"));
+        await api(path+"/actions",data);
+        if(id!==inspection||!token)return;
+        if(page==="Incidents")load();
+        inspectCase(c.id);
+      }catch(err){if(id===inspection&&dialog.open)form.querySelector("[role=alert]").textContent=err.message;}
+      finally{btn.disabled=false;}
+    };
+  }catch(err){if(id===inspection&&dialog.open)body.textContent=err.message;}
+}
 async function load() {
   const id = ++seq,
     h = period.value,
@@ -1425,6 +1536,12 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Incidents") {
+      const params = new URLSearchParams({limit:26,offset});
+      if (filters.firstChild) for (const [k,v] of new FormData(filters.firstChild)) if (v) params.set(k,v);
+      const items = await api("incidents?"+params);
+      if (id !== seq) return;
+      rows=items; html=caseList(items);
     } else if (page === "Users" || page === "Admin audit") {
       if (!isAdmin()) throw Error("Administrator access required.");
       const items = await api((page === "Users" ? "users" : "users/activity") + "?limit=26&offset=" + offset);
@@ -1583,6 +1700,11 @@ async function inspect(item, success = false, fromFeed = false) {
       ).join("") + '</ol>' : '<p class="note">No analyst actions recorded.</p>') +
       "</details>";
     body.querySelector(".alert-summary").insertAdjacentHTML("afterend", '<div class="tools alert-export"><button type="button" class="primary" id="export-alert-pdf">Download PDF report</button><span id="export-report-status" role="status" class="muted"></span></div>');
+    if (writer) {
+      const btn=document.createElement("button");btn.type="button";btn.textContent="Create incident";
+      btn.onclick=()=>newCase(alert);
+      body.querySelector(".alert-export").append(btn);
+    }
     const download = body.querySelector("#export-alert-pdf");
     const reportStatus = body.querySelector("#export-report-status");
     download.onclick = async () => {
