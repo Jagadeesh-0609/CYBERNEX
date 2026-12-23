@@ -400,8 +400,8 @@ function go(next, fields = {}) {
   pauseLabel();
   filters.innerHTML =
     page === "Events" || page === "Alerts"
-      ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
-      : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
+      ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
+      : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
   if (filters.firstChild) {
     for (const [k, v] of Object.entries(fields))
       if (v) filters.firstChild.elements[k].value = v;
@@ -425,6 +425,7 @@ document.addEventListener("click", (e) => {
     window.scrollTo(0, 0);
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
+  if (b.dataset.networkAlert && page === "Network") inspect({id:Number(b.dataset.networkAlert)},false,true);
   if (b.hasAttribute("data-new-case") && canWriteCase() && page === "Incidents") newCase();
   if (b.dataset.case && page === "Incidents") inspectCase(Number(b.dataset.case));
   if (b.dataset.caseAlert && dialog.open) inspect({id:Number(b.dataset.caseAlert)},false,true);
@@ -456,14 +457,23 @@ const labels = {
   4726: "User account deleted",
   4740: "Account locked out",
   1102: "Audit log cleared",
+  5152: "Firewall blocked packet",
+  5156: "Firewall allowed connection",
+  5157: "Firewall blocked connection",
+  3008: "DNS query completed",
+  65000: "Observed TCP connection",
+  65001: "Suricata IDS alert",
 };
 const titleFor = (e) =>
+  (e.channel === "CYBERNEX/Network" && ["CYBERNEX-TCP","Suricata-EVE"].includes(e.provider) && labels[e.event_id]) ||
+  (e.channel === "Microsoft-Windows-DNS-Client/Operational" && e.provider === "Microsoft-Windows-DNS-Client" && labels[e.event_id]) ||
   (e.channel === "Security" &&
     e.provider === "Microsoft-Windows-Security-Auditing" &&
     labels[e.event_id]) ||
   e.provider.replace("Microsoft-Windows-", "");
 const source = (e) => {
   if (e.rule_id) return alertIP(e);
+  if (e.channel === "CYBERNEX/Network" && e.provider === "CYBERNEX-TCP") return null;
   for (const [k, v] of Object.entries(e.event_data || {})) {
     if (
       /^(ipaddress|sourceip(address)?|srcip|sourceaddress|clientip|remoteaddress|clientaddress)$/i.test(
@@ -948,7 +958,22 @@ function overview(o, e) {
     "</div>"
   );
 }
-function networkList(items) {
+function networkObservations(items) {
+  const names={tcp:"TCP observation",firewall:"Firewall audit",dns:"DNS query",ids:"IDS alert"};
+  const endpoint=(ip,port,label)=>ip ? '<small>'+label+'</small><div>'+ipLink(ip)+(port==null?"":" : "+esc(port))+'</div><small>'+locationOf(ip)+'</small>' : "—";
+  const body=items.length ? table(["Observed","Type / outcome","Endpoint","Address A","Address B","Details","Related alerts"],
+    items.slice(0,25).map(x=>[
+      when(x.event_time),
+      '<b>'+esc(names[x.kind] || x.kind)+'</b><div class="muted">'+esc(x.outcome || x.protocol || "Recorded")+'</div>',
+      esc(x.computer)+'<div class="muted">Asset #'+esc(x.asset_id)+'</div>',
+      x.kind==="tcp"?endpoint(x.local_ip,x.local_port,"Local"):endpoint(x.source_ip,x.source_port,"Recorded source"),
+      x.kind==="tcp"?endpoint(x.remote_ip,x.remote_port,"Remote"):endpoint(x.destination_ip,x.destination_port,"Recorded destination"),
+      '<div>'+esc(x.detail || x.protocol || "—")+'</div>'+(x.protocol&&x.detail?'<small>'+esc(x.protocol)+'</small>':"")+(x.kind==="tcp"?'<small>Direction unknown</small>':""),
+      x.related_alerts?.length ? x.related_alerts.map(a=>'<div><button class="link" data-network-alert="'+esc(a.id)+'">#'+esc(a.id)+' · '+esc(a.rule_id)+'</button><small class="muted"> '+esc(a.basis)+'</small></div>').join("") : '<span class="muted">No match</span>'
+    ])) : empty("No matching network observations. Run the optional collector network mode or import an existing IDS log.");
+  return card("Network observations", '<p class="note">Recorded metadata only. TCP observations show local and remote addresses, not the connection initiator. Related alerts are same-asset near-time IP matches or direct triggers; they do not establish cause.</p>'+body+teamPager(items), '<span class="muted">Recorded telemetry</span>');
+}
+function networkList(items, observations) {
   networkEvents = items;
   const byIP = new Map();
   for (const event of items) {
@@ -979,6 +1004,7 @@ function networkList(items) {
       );
   return (
     networkMarkup() +
+    networkObservations(observations) +
     card(
       "Source addresses",
       ips,
@@ -1524,10 +1550,13 @@ async function load() {
       if (id !== seq) return;
     }
     if (page === "Network") {
-      const latest = await api("events?limit=100");
+      const params = new URLSearchParams({limit:26,offset});
+      if (filters.firstChild) for (const [k,v] of new FormData(filters.firstChild)) if (v) params.set(k,v);
+      const [latest,observations] = await Promise.all([api("events?limit=100"),api("network/observations?"+params)]);
       if (id !== seq) return;
-      await enrich(latest.map(source));
-      html = networkList(latest);
+      await enrich([...latest.map(source),...observations.flatMap(x=>[x.source_ip,x.destination_ip,x.local_ip,x.remote_ip])]);
+      if (id !== seq) return;
+      html = networkList(latest,observations);
     } else if (page === "Overview") {
       const [o, e] = await Promise.all([
         api("analytics/overview"),

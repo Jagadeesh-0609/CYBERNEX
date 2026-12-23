@@ -8,6 +8,7 @@ from app.core.database import get_engine
 from app.detection import scan
 from app.cnx002 import scan_success
 from app.windows_rules import scan_windows
+from app.network_monitor import scan_ids
 
 
 def main():
@@ -32,6 +33,9 @@ def main():
                 results = scan_windows(db)
             for rule, counts in results.items():
                 print(rule, counts, flush=True)
+            with Session(engine) as db, db.begin():
+                ids = scan_ids(db)
+            print("CNX-007", ids, flush=True)
             if not options.watch:
                 break
             sleep(options.interval)

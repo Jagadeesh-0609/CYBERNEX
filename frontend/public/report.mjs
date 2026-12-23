@@ -25,6 +25,11 @@ const RULES = {
     observation: "A Windows account lockout event triggered the rule. A lockout can also result from configuration or user error.",
     advice: ["Check relevant authentication failures and identify legitimate causes before unlocking the account.", "If abuse is confirmed, review access controls and follow the approved account recovery process."]
   },
+  "CNX-007": {
+    name: "Suricata IDS signature alert", type: "Potential network intrusion / signature match",
+    observation: "An imported Suricata signature matched recorded network telemetry. This is a sensor observation, not proof of compromise or a live packet capture by CYBERNEX.",
+    advice: ["Review the signature, packet or flow evidence at the authorized IDS sensor and validate the observed endpoints.", "Correlate related endpoint alerts and escalate confirmed malicious activity through the approved incident response process."]
+  },
   "CNX-006": {
     name: "Windows Security audit log cleared", type: "Potential defense evasion / log tampering",
     observation: "An audit log clearance event triggered the rule. The event does not establish who authorized the operation.",
@@ -32,7 +37,7 @@ const RULES = {
   }
 };
 export const ruleTitle = id => RULES[id]?.name || "Detection alert";
-const TYPES = {4624:"Successful logon",4625:"Failed logon",4720:"User account created",4726:"User account deleted",4740:"Account locked out",1102:"Security audit log cleared"};
+const TYPES = {4624:"Successful logon",4625:"Failed logon",4720:"User account created",4726:"User account deleted",4740:"Account locked out",1102:"Security audit log cleared",65001:"Suricata IDS alert"};
 const present = v => v == null || v === "" ? "Not recorded" : String(v);
 const utc = v => {
   if (!v) return "Not recorded";
@@ -157,8 +162,14 @@ export function createAlertPdf({alert:a,evidence,history,people=[],operator,loca
   d.section("Event evidence");
   if(!evidence.events.length)d.line("No evidence rows returned.");
   for(const e of evidence.events){
-    d.field("Evidence #"+e.id+" | Windows event "+present(e.event_id),TYPES[e.event_id]||"Event type not catalogued");
-    d.line("Windows record ID: "+present(e.record_id)+" | Collector: "+present(e.collector_id));
+    const ids=e.channel==="CYBERNEX/Network" && e.provider==="Suricata-EVE" && e.event_id===65001;
+    d.field("Evidence #"+e.id+" | "+(ids?"IDS event ":"Windows event ")+present(e.event_id),TYPES[e.event_id]||"Event type not catalogued");
+    d.line((ids?"Imported record ID: ":"Windows record ID: ")+present(e.record_id)+" | Collector: "+present(e.collector_id));
+    if(ids) {
+      const data=e.event_data||{};
+      d.line("Recorded destination: "+present(data.dest_ip)+" | Destination port: "+present(data.dest_port)+" | Protocol: "+present(data.proto));
+      d.line("Signature ID: "+present(data.signature_id)+" | Sensor: "+present(e.computer));
+    }
     d.line("Computer: "+present(e.computer)+" | Channel: "+present(e.channel));
     d.line("Provider: "+present(e.provider));
     d.line("Event time: "+utc(e.event_time)+" | Received: "+utc(e.received_at));d.space(6);
