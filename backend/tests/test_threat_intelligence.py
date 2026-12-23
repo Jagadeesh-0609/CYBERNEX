@@ -151,7 +151,7 @@ def test_separate_asset_and_bucket(soc_api,headers_for,collector_factory,event_f
 
 def test_threat_migration(tmp_path):
     engine=create_engine("sqlite:///"+str(tmp_path/"migration.db"))
-    Base.metadata.create_all(engine,tables=[t for t in Base.metadata.sorted_tables if t.name not in {"threat_indicators","threat_matches"}])
+    Base.metadata.create_all(engine,tables=[t for t in Base.metadata.sorted_tables if t.name not in {"threat_indicators","threat_matches","threat_indicator_audit","threat_reputation_policies","threat_reputation_checks"}])
     with engine.begin() as conn:
         conn.exec_driver_sql("INSERT INTO roles (id,name,description) VALUES (1,'admin','existing')")
         p=Path(__file__).resolve().parents[1]/"migrations/versions/0008_threat_intelligence.py"
