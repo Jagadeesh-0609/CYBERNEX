@@ -163,9 +163,22 @@ export function createAlertPdf({alert:a,evidence,history,people=[],operator,loca
       d.field("Indicator ("+present(m.kind)+")",m.value);
       d.line("Recorded field: "+present(m.field)+" | "+present(m.role));
       d.line("Source: "+present(m.source)+" | Confidence: "+present(m.confidence));
-      d.line("Indicator active since: "+utc(m.active_since));d.space(5);
+      d.line("Indicator active since: "+utc(m.active_since));
+      for(const c of m.reputation||[]) {
+        if(c.status!=="ok"||!c.summary)continue;
+        const r=c.summary;
+        d.line("Cached external reputation ("+(c.provider==="virustotal"?"VirusTotal":"AbuseIPDB")+") at detection:");
+        d.line("Provider check: "+utc(c.checked_at));
+        if(c.provider==="virustotal") {
+          d.line("Malicious: "+present(r.malicious)+" | Suspicious: "+present(r.suspicious)+" | Harmless: "+present(r.harmless)+" | Undetected: "+present(r.undetected));
+          if(r.analysis_at)d.line("Provider analysis time: "+utc(r.analysis_at));
+        } else if(c.provider==="abuseipdb"){
+          d.line("Abuse confidence: "+present(r.abuse_confidence)+"/100 | Reports: "+present(r.total_reports)+" | Window: "+present(r.max_age_days)+" days");
+        }
+      }
+      d.space(5);
     }
-    d.line("The snapshot reflects the watchlist at detection time, not a current external reputation check.");
+    d.line("The snapshot reflects the watchlist and any available cached provider report at detection time, not a current external check or confirmed attack verdict.");
   }
   d.section("Timing and accountability");
   d.columns([["First observed",utc(a.first_at)],["Trigger time",utc(a.triggered_at)],["Alert detected",utc(a.detected_at)],["Report generated",utc(generatedAt)]]);

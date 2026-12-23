@@ -7,6 +7,7 @@ import re
 from sqlalchemy import and_, or_, select
 from app.alert_origin import address
 from app.models import Collector, DetectionAlert, SecurityEvent, ThreatIndicator, ThreatMatch
+from app.reputation import evidence_snapshot
 from app.network_monitor import kind_filter, TCP_CHANNEL, TCP_PROVIDER, DNS_PROVIDER, IDS_PROVIDER, WFP_PROVIDER
 
 RULE = "CNX-008"
@@ -102,6 +103,7 @@ def scan_threats(db, now=None):
                         DetectionAlert.trigger_id == SecurityEvent.id).exists())
              .order_by(SecurityEvent.event_time, SecurityEvent.id))
     pending = []
+    snapshots = {}
     # Consume the result before inserting, also for MySQL.
     for event, asset in db.execute(query):
         stats["scanned"] += 1
@@ -110,9 +112,14 @@ def scan_threats(db, now=None):
         for kind, value, field, label in fields:
             i = indicators.get((kind,value))
             if i is not None and event.event_time >= i.active_since:
-                matches.append(dict(indicator_id=i.id, kind=kind, value=value, source=i.source,
-                                    confidence=i.confidence, field=field, role=label,
-                                    active_since=utc_string(i.active_since)))
+                if i.id not in snapshots:
+                    snapshots[i.id]=evidence_snapshot(db,i,now)
+                match=dict(indicator_id=i.id, kind=kind, value=value, source=i.source,
+                           confidence=i.confidence, field=field, role=label,
+                           active_since=utc_string(i.active_since))
+                if snapshots[i.id]:
+                    match["reputation"]=snapshots[i.id]
+                matches.append(match)
         if not matches:
             continue
         stats["matched"] += 1

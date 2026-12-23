@@ -1366,19 +1366,34 @@ function insights(a, r) {
 }
 
 const teamRoles = ["admin", "analyst", "viewer"];
+const providerLabel = name => ({virustotal:"VirusTotal",abuseipdb:"AbuseIPDB"}[name] || name);
+function reputationSummary(c) {
+  if(!c?.summary || c.status!=="ok")return esc(c?.status?.replaceAll("_"," ") || "Not checked");
+  const m=c.summary;
+  if(c.provider==="virustotal")return esc(m.malicious)+" malicious · "+esc(m.suspicious)+" suspicious · "+esc(m.harmless)+" harmless · "+esc(m.undetected)+" undetected"+(m.analysis_at?" · Analysis "+when(m.analysis_at):"");
+  return esc(m.abuse_confidence)+"/100 abuse confidence · "+esc(m.total_reports)+" reports / "+esc(m.max_age_days)+" days";
+}
+function reputationDisplay(items) {
+  if(!items?.length)return '<p class="note">No external report available. This does not establish safety.</p>';
+  return items.map(p=>row(esc(providerLabel(p.provider)),tag(p.enabled?"active":"inactive")+" <span class=muted>"+(p.eligible?"Eligible for approval":"Not eligible")+"</span>")+
+    row("Latest result",reputationSummary(p.latest))+
+    (p.latest?row("Checked / started",when(p.latest.checked_at||p.latest.started_at))+row("Freshness",p.fresh?"Fresh cached report":"Not current / unavailable"):"")+
+    (p.enabled&&p.next_due?row("Next eligible check",when(p.next_due)):"")+
+    '<p class="note">Provider data is not a confirmed attack verdict.</p>').join("");
+}
 function indicatorLookupResult(data) {
   const i=data.indicator;
   return i
     ? row("Indicator",esc(i.value)) + row("Watchlist state",tag(i.active?"active":"inactive")) +
       row("Source",esc(i.source)) + row("Confidence",tag(i.confidence)) +
-      '<p class="note">Exact local watchlist entry, not independent proof of malicious activity.</p>'
+      '<p class="note">Exact local watchlist entry, not independent proof of malicious activity.</p><h3>External reputation (cached)</h3>'+reputationDisplay(data.reputation)
     : '<p class="note">No local indicator matches '+esc(data.value)+'. This does not establish safety.</p>';
 }
 function intelligenceList(items) {
   return card("Exact indicator lookup",
     '<form id="ioc-lookup" class="tools"><select name="kind" aria-label="Indicator type">'+options(["ip","domain"])+'</select><input name="value" required maxlength="254" aria-label="Indicator value" placeholder="IP address or DNS domain"><button>Look up</button></form><div id="ioc-result" role="status"></div>') +
     card("Threat watchlist",
-      '<p class="note">Operator-supplied intelligence. Only exact IP and DNS domain matches are supported. No external calls; confidence is supplied by the operator.</p>' +
+      '<p class="note">Operator-supplied intelligence. Exact IP and DNS domain matches. Provider lookups are disabled by default; only explicitly approved public indicators can be sent by the optional worker.</p>' +
       (items.length ? table(["Type","Indicator","Source","Confidence","State","Updated",""],items.slice(0,25).map(x=>[
         esc(x.kind.toUpperCase()),'<b>'+esc(x.value)+'</b>',esc(x.source),tag(x.confidence),tag(x.active?"active":"inactive"),when(x.updated_at),
         '<button class="link" data-ioc-details="'+esc(x.id)+'">Details →</button>'
@@ -1431,8 +1446,12 @@ function indicatorDetails(i) {
     row("State",tag(i.active?"active":"inactive"))+row("Created by","User #"+esc(i.created_by))+row("Created",when(i.created_at))+
     row("Last changed by","User #"+esc(i.updated_by))+row("Last changed",when(i.updated_at))+row("Active since",when(i.active_since))+
     (i.note?'<h3>Internal note</h3><p>'+esc(i.note)+'</p>':"")+
-    (isAdmin()?'<form id="ioc-access" class="account-editor"><p class="note">'+(i.active?"Disable future matching for this indicator; existing alerts keep their original evidence.":"Re-enable matching for events observed after reactivation.")+'</p><p class="warn" role="alert"></p><button class="primary" type="submit">'+(i.active?"Deactivate indicator":"Reactivate indicator")+'</button></form>':""));
+    (isAdmin()?'<form id="ioc-access" class="account-editor"><p class="note">'+(i.active?"Disable future matching and revoke external lookup permissions; existing alerts keep their original evidence.":"Re-enable local matching. External lookups require new approval.")+'</p><p class="warn" role="alert"></p><button class="primary" type="submit">'+(i.active?"Deactivate indicator":"Reactivate indicator")+'</button></form>':""));
   const form=$("#ioc-access"),id=inspection;
+  const detail=$("#detail");
+  detail.insertAdjacentHTML("beforeend",'<h3>External reputation</h3><div id="ioc-reputation">Loading…</div><h3>Indicator change history</h3><div id="ioc-audit">Loading…</div>');
+  loadIndicatorReputation(i,id);
+  loadIndicatorAudit(i,id,0);
   if(form)form.onsubmit=async e=>{
     e.preventDefault();const btn=form.querySelector("button");btn.disabled=true;
     try{
@@ -1443,12 +1462,50 @@ function indicatorDetails(i) {
     finally{btn.disabled=false;}
   };
 }
+async function loadIndicatorReputation(i,id) {
+  const dest=$("#ioc-reputation");
+  try {
+    const entries=await api("threat-intelligence/"+i.id+"/reputation");
+    if(id!==inspection||!dialog.open||!dest.isConnected)return;
+    dest.innerHTML=entries.map(p=>'<section class="account-editor"><h3>'+esc(providerLabel(p.provider))+'</h3>'+reputationDisplay([p])+
+      (isAdmin()&&i.active&&p.eligible?
+        '<form data-provider="'+esc(p.provider)+'">'+(p.enabled?'':'<label><input type="checkbox" name="consent" required> I confirm this indicator is public, non-confidential, and authorized for external disclosure. VirusTotal may share queried indicators with its community. I accept the applicable provider terms.</label>')+
+        '<p class="warn" role="alert"></p><button type="submit">'+(p.enabled?'Revoke approval':'Approve automatic checks')+'</button></form>':'')+'</section>').join("")+
+      '<p class="note">Only the optional worker with local API credentials performs checks. A pending or unavailable report does not imply a clean result. Refresh these details after the worker runs.</p>';
+    for(const p of entries) {
+      const form=dest.querySelector('form[data-provider="'+p.provider+'"]');
+      if(!form)continue;
+      form.onsubmit=async e=>{
+        e.preventDefault();const btn=form.querySelector("button");btn.disabled=true;
+        try {
+          await api("threat-intelligence/"+i.id+"/reputation",{provider:p.provider,enabled:!p.enabled,version:p.version,confirm_public:!p.enabled&&form.elements.consent.checked});
+          if(id!==inspection||!dialog.open)return;
+          indicatorDetails(i);
+        } catch(err){if(id===inspection&&dialog.open)form.querySelector("[role=alert]").textContent=err.message;}
+        finally{btn.disabled=false;}
+      };
+    }
+  } catch(err){if(id===inspection&&dest.isConnected)dest.textContent=err.message;}
+}
+async function loadIndicatorAudit(i,id,position) {
+  const dest=$("#ioc-audit");
+  try {
+    const entries=await api("threat-intelligence/"+i.id+"/audit?"+new URLSearchParams({limit:26,offset:position}));
+    if(id!==inspection||!dialog.open||!dest.isConnected)return;
+    dest.innerHTML='<p class="note">Changes since migration 0009; older indicators have a baseline, not reconstructed history.</p>'+
+      (entries.length?entries.slice(0,25).map(a=>'<details><summary>'+esc(a.action.replaceAll("_"," "))+' · '+esc(when(a.occurred_at))+' · '+(a.actor_id==null?"System":"User #"+esc(a.actor_id))+'</summary><pre>'+esc(JSON.stringify({before:a.before,after:a.after},null,2))+'</pre></details>').join(""):empty("No history recorded."))+
+      '<div class="bar pager"><button data-audit-back '+(position?'':'disabled')+'>← Previous</button><span>Page '+(position/25+1)+'</span><button data-audit-next '+(entries.length>25?'':'disabled')+'>Next →</button></div>';
+    dest.querySelector("[data-audit-back]").onclick=()=>loadIndicatorAudit(i,id,Math.max(0,position-25));
+    dest.querySelector("[data-audit-next]").onclick=()=>loadIndicatorAudit(i,id,position+25);
+  } catch(err){if(id===inspection&&dest.isConnected)dest.textContent=err.message;}
+}
 function matchSection(matches) {
   return '<h3>Threat intelligence match</h3>'+ (matches?.length ? table(
     ["Matched indicator","Evidence field / role","Source","Confidence"],
     matches.map(m=>[esc(m.value),esc(m.field)+'<div class="muted">'+esc(m.role)+'</div>',esc(m.source),tag(m.confidence)]))
     : '<p class="warn">Match snapshot unavailable.</p>')+
-    '<p class="note">Recorded indicator match at detection time. It is not proof of compromise or attribution.</p>';
+    (matches||[]).flatMap(m=>(m.reputation||[]).map(c=>row(esc(m.value)+" · "+esc(providerLabel(c.provider)),reputationSummary(c)+"<br><small>Cached at "+esc(when(c.checked_at))+" · available at detection</small>"))).join("")+
+    '<p class="note">Recorded indicator match and any cached reputation at detection time. It is not proof of compromise or attribution.</p>';
 }
 function teamPager(items) {
   return offset || items.length > 25

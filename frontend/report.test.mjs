@@ -68,3 +68,15 @@ test("IOC report records exact matched field and provenance without inventing so
   assert.match(v,/Source IP|SOURCE IP/);assert.match(v,/Not recorded/);
   assert.doesNotMatch(v,/NEVER_INCLUDE_SECRET/);
 });
+
+test("cached external reputation appears in PDF as historical context, not a verdict",()=>{
+  const matches=[{kind:"ip",value:"8.8.8.8",field:"IpAddress",role:"Recorded source",
+    source:"Reviewed fixture",confidence:"low",active_since:"2026-12-23T06:00:00Z",reputation:[
+      {provider:"virustotal",status:"ok",checked_at:"2026-12-23T06:10:00Z",summary:{malicious:2,suspicious:1,harmless:20,undetected:5}},
+      {provider:"abuseipdb",status:"ok",checked_at:"2026-12-23T06:10:00Z",summary:{abuse_confidence:37,total_reports:4,max_age_days:30}}
+    ]}];
+  const v=pdf({...sample,alert:{...sample.alert,rule_id:"CNX-008",intel_matches:matches}});
+  assert.match(v,/VirusTotal/);assert.match(v,/AbuseIPDB/);
+  assert.match(v,/Malicious: 2/);assert.match(v,/Abuse confidence: 37\/100/);
+  assert.match(v,/not a current external check or confirmed attack verdict/);
+});

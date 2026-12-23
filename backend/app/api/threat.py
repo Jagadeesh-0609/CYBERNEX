@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import UserView, get_db, require_roles
 from app.api.users import lock_admin
-from app.models import ThreatIndicator
+from app.models import ThreatIndicator, IndicatorAudit, ReputationPolicy
 from app.models.identity import utc_now
 from app.threat_intelligence import normalize, utc_string
+from app.reputation import eligible, policy_state, record_audit, reputation_view, revoke_policies
 
 router = APIRouter(prefix="/api/v1/threat-intelligence", tags=["Threat intelligence"])
 reader = require_roles("admin","analyst","viewer")
@@ -71,7 +72,8 @@ def lookup(kind:Kind, value:str=Query(min_length=1,max_length=254), user:UserVie
     if not normalized:
         raise HTTPException(422,"Invalid exact IP or domain.")
     result = db.scalar(select(ThreatIndicator).where(ThreatIndicator.kind == kind, ThreatIndicator.value == normalized))
-    return dict(kind=kind,value=normalized,indicator=view(result) if result else None)
+    return dict(kind=kind,value=normalized,indicator=view(result) if result else None,
+                reputation=reputation_view(db,result,utc_now()) if result else [])
 
 
 @router.post("/import")
@@ -81,17 +83,20 @@ def import_indicators(batch:ImportBatch, admin:UserView=Depends(admin_only), db:
     now = utc_now()
     accepted = duplicates = 0
     seen = set()
-    for row in batch.indicators:
-        key = (row.kind,row.value)
-        if key in seen or db.scalar(select(ThreatIndicator.id).where(
-                ThreatIndicator.kind == row.kind, ThreatIndicator.value == row.value)) is not None:
-            duplicates += 1
-            continue
-        seen.add(key)
-        db.add(ThreatIndicator(**row.model_dump(), active=True,version=0,created_by=admin.id,
-                              updated_by=admin.id,created_at=now,updated_at=now,active_since=now))
-        accepted += 1
     try:
+        for row in batch.indicators:
+            key = (row.kind,row.value)
+            if key in seen or db.scalar(select(ThreatIndicator.id).where(
+                    ThreatIndicator.kind == row.kind, ThreatIndicator.value == row.value)) is not None:
+                duplicates += 1
+                continue
+            seen.add(key)
+            item=ThreatIndicator(**row.model_dump(), active=True,version=0,created_by=admin.id,
+                                updated_by=admin.id,created_at=now,updated_at=now,active_since=now)
+            db.add(item)
+            db.flush()
+            record_audit(db,item.id,admin.id,"created",None,view(item),now)
+            accepted += 1
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -107,6 +112,7 @@ def change_access(indicator_id:int, action:Access, admin:UserView=Depends(admin_
         raise HTTPException(404,"Indicator not found.")
     if item.version != action.version or item.active == action.active:
         raise HTTPException(409,"Indicator changed or access unchanged.")
+    before = view(item)
     now = utc_now()
     values = dict(active=action.active,version=action.version+1,updated_by=admin.id,updated_at=now)
     if action.active:
@@ -116,5 +122,72 @@ def change_access(indicator_id:int, action:Access, admin:UserView=Depends(admin_
     if count.rowcount != 1:
         db.rollback()
         raise HTTPException(409,"Indicator changed. Refresh.")
+    db.refresh(item)
+    if not action.active:
+        revoke_policies(db,item,admin.id,now)
+    record_audit(db,item.id,admin.id,"activated" if action.active else "deactivated",before,view(item),now)
     db.commit()
     return view(db.get(ThreatIndicator,indicator_id))
+
+
+class PolicyChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["virustotal","abuseipdb"]
+    enabled: bool = Field(strict=True)
+    version: int = Field(strict=True,ge=0,le=2147483646)
+    confirm_public: bool = Field(strict=True,default=False)
+
+
+def get_indicator(db, indicator_id):
+    item=db.get(ThreatIndicator,indicator_id)
+    if item is None:
+        raise HTTPException(404,"Indicator not found.")
+    return item
+
+
+@router.get("/{indicator_id}/reputation")
+def reputation(indicator_id:int,user:UserView=Depends(reader),db:Session=Depends(get_db)):
+    return reputation_view(db,get_indicator(db,indicator_id),utc_now())
+
+
+@router.get("/{indicator_id}/audit")
+def history(indicator_id:int,limit:int=Query(26,ge=1,le=100),offset:int=Query(0,ge=0),
+            user:UserView=Depends(reader),db:Session=Depends(get_db)):
+    get_indicator(db,indicator_id)
+    entries=db.scalars(select(IndicatorAudit).where(IndicatorAudit.indicator_id==indicator_id)
+                       .order_by(IndicatorAudit.id.desc()).offset(offset).limit(limit))
+    return [dict(id=e.id,action=e.action,actor_id=e.actor_id,occurred_at=utc_string(e.occurred_at),
+                 before=e.before_state,after=e.after_state) for e in entries]
+
+
+@router.post("/{indicator_id}/reputation")
+def change_policy(indicator_id:int,action:PolicyChange,admin:UserView=Depends(admin_only),db:Session=Depends(get_db)):
+    lock_admin(db,admin)
+    item=db.scalar(select(ThreatIndicator).where(ThreatIndicator.id==indicator_id).with_for_update()
+                   .execution_options(populate_existing=True))
+    if item is None:
+        raise HTTPException(404,"Indicator not found.")
+    p=db.scalar(select(ReputationPolicy).where(ReputationPolicy.indicator_id==indicator_id,
+                    ReputationPolicy.provider==action.provider).with_for_update()
+                    .execution_options(populate_existing=True))
+    if (p.version if p else 0)!=action.version or bool(p and p.enabled)==action.enabled:
+        raise HTTPException(409,"Policy changed or access unchanged.")
+    if action.enabled and (not item.active or not action.confirm_public or
+                           not eligible(action.provider,item.kind,item.value)):
+        raise HTTPException(422,"Approve only active, eligible, public non-confidential indicators.")
+    now=utc_now()
+    before=policy_state(p)
+    if p is None:
+        p=ReputationPolicy(indicator_id=indicator_id,provider=action.provider,enabled=True,
+                           version=1,changed_by=admin.id,changed_at=now,next_due=now)
+        db.add(p)
+    else:
+        p.enabled=action.enabled
+        p.changed_by=admin.id
+        p.changed_at=now
+        p.next_due=now if action.enabled else None
+        p.version+=1
+    record_audit(db,item.id,admin.id,"reputation_approved" if action.enabled else "reputation_revoked",
+                 before,policy_state(p),now)
+    db.commit()
+    return reputation_view(db,item,utc_now())
