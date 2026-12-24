@@ -1612,3 +1612,39 @@ dialog.alert-dialog > .bar {
   #notification-badge { padding: 7px 5px; }
   header #search { min-width: 0; }
 }
+
+/* Current-cycle escalation and SLA queue */
+.sla-stats, .sla-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 12px;
+}
+.sla-stats > div, .sla-times > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.sla-stats > div > span, .sla-times > div > span:first-child {
+  font-size: .85rem;
+  opacity: .8;
+}
+.sla-stats strong { font-size: 1.6rem; }
+.sla-times strong { font-size: .92rem; }
+.sla-policy summary { cursor: pointer; font-weight: 600; }
+.sla-list { list-style: none; margin: 0; padding: 0; }
+.sla-item { display: grid; gap: 12px; border-top: 1px solid var(--line); padding: 16px 0; }
+.sla-item-heading { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.sla-item .link { justify-self: end; }
+.sla-chip {
+  display: inline-block; font-size: .8rem; font-weight: 650;
+  padding: 4px 9px; border-radius: 6px; white-space: nowrap;
+  background: #e9edf5; color: #34435e;
+}
+.sla-chip.overdue { background: #ffe2e4; color: #9b2533; }
+.sla-chip.due_soon { background: #fff0cc; color: #805000; }
+.sla-chip.on_track, .sla-chip.acknowledged { background: #d8f3e8; color: #126747; }
+@media (max-width: 550px) { .sla-times { grid-template-columns: 1fr; } }
