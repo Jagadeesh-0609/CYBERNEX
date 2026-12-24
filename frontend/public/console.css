@@ -1648,3 +1648,26 @@ dialog.alert-dialog > .bar {
 .sla-chip.due_soon { background: #fff0cc; color: #805000; }
 .sla-chip.on_track, .sla-chip.acknowledged { background: #d8f3e8; color: #126747; }
 @media (max-width: 550px) { .sla-times { grid-template-columns: 1fr; } }
+
+/* Threat hunting: keep search controls separate from the result set. */
+.hunt-form {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--paper);
+  margin-bottom: 16px;
+  display: grid;
+  gap: 14px;
+}
+.hunt-fields, .hunt-query {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 10px;
+}
+.hunt-query { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+.hunt-form label { display: grid; gap: 4px; min-width: 0; }
+.hunt-form input, .hunt-form select { width: 100%; min-width: 0; margin: 0; padding: 9px; }
+.hunt-custom[hidden] { display: none; }
+.hunt-form .bar { flex-wrap: wrap; gap: 8px; }
+.hunt-form .bar .note { margin: 0; }
+@media (max-width: 680px) { .hunt-query { grid-template-columns: 1fr; } }
