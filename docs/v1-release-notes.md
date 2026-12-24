@@ -1,29 +1,50 @@
 # CYBERNEX v1.0.0 — local SOC milestone
 
-Prepared 23 December 2026. Version tag and release are proposed; publish only after the final pull request is reviewed and merged.
+Release candidate documentation dated 24 December 2026. Publish the
+v1.0.0 Git tag and release only after the final main commit passes the
+verification checklist in v1-validation.md.
 
 ## Included
 
-- Windows collection and event storage with authentication, collector heartbeat and deduplication.
-- Six detection rules for failed/successful authentication correlation, account creation/deletion/lockout and audit-log clearance.
-- Versioned analyst workflow, supporting evidence and audit history.
-- Security analytics, event trends, coverage, severity, MTTA/MTTR and analyst actions.
-- Interactive endpoint map and registered topology; light/dark dashboard.
-- Source attribution from matching evidence and offline country/scope labels.
-- Single-alert confidential PDF snapshot with recommended mitigation and analyst history.
-- 226 passing backend and 14 passing frontend test cases in the documented local regression.
+- Real Windows security event ingestion, collector registration and
+  heartbeat, checkpointed ingestion, local network and file observations.
+- Optional scoped Kali Linux journal metadata collector and TLS relay.
+- Eight rule families (Windows security activity, imported IDS signatures,
+  local IOC matches), alert lifecycle, incidents and analyst workflow.
+- Advanced event search, threat intelligence, curated ATT&CK associations,
+  PDF evidence reports, notifications and escalation targets.
+- Asset/collector inventory, offline network geography, event analytics,
+  per-second rollups and operational visibility.
+- Retention preview and bounded verified archive copies, database backup
+  integrity and restricted isolated restore validation.
+- Supervised local stack/collector start-stop and optional limited logon task.
+- Authentication/authorization, login abuse protection, API request
+  hardening and protected responses, assessed dependency pin.
+- Local deployment preflight and committed-source bundle verification.
 
-## Known limitations
+## Validation baseline
 
-Live remote-origin alert validation is not claimed. Source extraction and geolocation passed isolated integration. IP estimates are country-level and approximate. The map is a configured asset visualization. The full-history detector is intended for a local, single-worker development instance. No penetration test, production load test, automatic response, or enterprise deployment certification is asserted. Existing test-client deprecation warning remains. PDF output uses English-oriented standard fonts; unsupported characters are shown as code points. PDFs are not digitally signed or encrypted.
+PR #24: 689 backend tests passed, one platform-dependent skip.
+PR #23: 41 frontend tests passed; no subsequent frontend source changes.
+Point-in-time Python dependency inventory audit returned no known
+vulnerabilities after setuptools remediation. Live Windows/Kali evidence,
+database count agreement, API readiness/security checks, a verified archive
+and isolated backup restoration were demonstrated in the authorized lab.
+See v1-validation.md for individual checkpoints and caveats.
 
-## Release review
+## Installation and upgrades
 
-- Verify current branch and review staged files, including new frontend files and third-party license notices.
-- Ensure no credential, key, database backup, collector checkpoint, raw log or confidential PDF is staged.
-- Verify the regression results and read the validation record.
-- Review the root README and original setup reference.
-- Open a pull request targeting main and review its changed files.
-- After merge and fast-forward sync to local main, tag the reviewed commit as v1.0.0 if the version does not already exist.
+This is a source release for a configured local Windows SOC lab. Schema
+revision remains 0012 for the final documentation update. Existing
+credentials and data are not included in the source release and must be
+managed separately. See v1-operations.md and deployment-packaging.md.
+The final source archive is not an offline dependency installer or a
+database dump, and its SHA-256 manifest is not a cryptographic signature.
 
-The milestone is a functional professional-style educational SOC platform for the verified local workflow, not a claim of unrestricted enterprise readiness.
+## Limitations and future work
+
+Production TLS/reverse-proxy deployment, scaling, long-term performance,
+clean-host deployment, comprehensive vulnerability assessment, Linux
+detection content and independent incident response/DR testing are separate
+future work. Automated account blocking or containment, archive deletion
+and production database overwrite are deliberately not enabled.

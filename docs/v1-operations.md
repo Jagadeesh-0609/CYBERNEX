@@ -1,91 +1,102 @@
-# Local operations and demonstration runbook
+# CYBERNEX v1 local operations and demo
 
-## Prerequisites
+## Prerequisites and setup
 
-- A configured Windows 11 development machine and authorized local administrator access for reading Security event logs.
-- Existing MySQL 8 schema, least-privileged application DB credentials, migration credentials kept separately, and Alembic revision 0005 for this milestone.
-- Python 3.11 virtual environment with the project's `backend/requirements.txt`; Node.js 22 or 24; an existing authorized CYBERNEX user.
-- An active registered collector with its issued authentication material and checkpoint storage.
+Use a trusted checkout on the authorized Windows host. The verified lab
+uses Python 3.11.9, Node 24, MySQL 8.0.46 and PowerShell 5.1.
+Keep local database/app/migration credentials separate. The normal
+application schema/account are cybernex_db and cybernex_app, using loopback
+port 3306. Alembic revision is 0012. Provision database tables, credentials,
+registered user and collector through the existing setup procedures before
+running. The source archive does not provision these or include live data.
+Review historical bootstrap instructions in Git or README.pre-v1.md, if
+present, against this current runbook.
 
-Use the original project bootstrap/reference documentation for provisioning accounts, database roles and secrets before following this runbook. This runbook starts a configured installation; it does not create privileged accounts or replace database settings.
+The current backend requirements are version-pinned. For a fresh
+virtual environment, install the reviewed lock file, check installed versions,
+run dependency audit and tests, and configure the existing private credential
+mechanism before startup. Do not copy production secrets into Git.
 
-## Start
+## Start configured local services
 
-Open a separate PowerShell terminal for each process and start only one of each. Adjust the checkout path when needed.
+Before starting, stop existing manually launched copies and confirm
+MySQL is running. Normal PowerShell from the checkout:
 
-**1. Backend**
+~~~powershell
+Get-Service MySQL80
+.\backend\.venv\Scripts\python.exe .\ops\release_bundle.py preflight --root .
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode run -Profile stack
+~~~
 
-```powershell
-Set-Location E:\CYBERNEX\backend
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start-dev.ps1
-```
+Use a second normal terminal:
 
-Expect database/JWT preflight and Uvicorn on `127.0.0.1:8001`. Do not share preflight secrets or API credentials. Use Swagger at `http://127.0.0.1:8001/docs`.
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode status -Profile stack
+Invoke-RestMethod http://127.0.0.1:8001/api/v1/health/ready
+~~~
 
-**2. Windows collector** — run the PowerShell window as Administrator when collecting Security logs.
+Open http://127.0.0.1:5173/ and sign in privately. The backend and frontend
+are HTTP-probed; a running_unverified detector still requires log/evidence
+review. Do not bind endpoints publicly.
 
-```powershell
-Set-Location E:\CYBERNEX
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\collectors\windows\collector.ps1 -CollectorId 7
-```
+In a separate elevated PowerShell terminal, using the same Windows account,
+launch the collector with your existing active ID. The example ID 7 is the
+operator's validated registration, not a universal default:
 
-Replace 7 with the active collector's ID if different. Use the existing Windows identity corresponding to protected credential storage. Expect `Heartbeat: online` and accepted/duplicate counts or no new events. Security access errors are not successful ingestion.
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode run -Profile collector -CollectorId 7 -NetworkMonitoring
+~~~
 
-**3. Detection worker**
+Omit NetworkMonitoring unless authorized. Poll collector status and verify
+heartbeat and actual accepted events in the dashboard. For the optional Kali
+collector, use multi-endpoint-validation.md; verify the private peer, scoped
+firewall exception, certificate fingerprint and dedicated key. Remove the
+temporary firewall rule and stop the relay after lab validation. Do not reuse
+the Windows collector key.
 
-```powershell
-Set-Location E:\CYBERNEX\backend
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\run-detection.ps1 -Watch
-```
+## Demonstration sequence
 
-Expect status for CNX-001 through CNX-006 each cycle. A created count of zero can be correct. A first run may inspect historical events. Do not start more than one detector.
+1. Start services and Windows collector; wait for online heartbeat.
+2. On Overview show real event totals and asset/collector coverage, and the
+   latest alerts. Do not interpret stale/offline endpoints as a software bug.
+3. Open Threat hunting with a real time range, preset or Windows event filter;
+   use the correct Linux/Journal channel and systemd-journal provider for
+   previously retained authorized journal evidence.
+4. Open an existing alert, its original event evidence, ATT&CK association
+   if available, and analyst activity. Show the PDF without exposing sensitive
+   identifiers. Open an incident or notifications list to demonstrate workflow.
+5. Open Analytics or ATT&CK coverage, optionally show Retention preview.
+   Preview does not delete anything or save a retention policy.
 
-**4. Dashboard**
+Use existing evidence for the demo. Do not create destructive events,
+clear system logs, or attack an external system to populate screenshots.
+Record only the browser window; avoid capturing login, credentials, shell
+history, sensitive database rows, API keys, host/user identifiers or precise
+addresses. Redact private information before public sharing.
 
-```powershell
-Set-Location E:\CYBERNEX
-node .\frontend\server.mjs
-```
+## Stop services
 
-Open the exact numeric URL `http://127.0.0.1:5173/`, sign in and use the current account. A working page does not guarantee collection or detection is healthy.
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode stop -Profile collector
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode status -Profile collector
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode stop -Profile stack
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode status -Profile stack
+~~~
 
-## Stop
+Poll until inactive; do not use indiscriminate process termination. Keep MySQL
+running unless separately authorized. Stop any optional reputation worker
+or Linux relay/collector manually. See service-collector-automation.md.
 
-1. Stop collector using Ctrl+C in its own terminal.
-2. Stop detection worker using Ctrl+C.
-3. Stop Node console and FastAPI using Ctrl+C when finished.
+## Maintenance
 
-Keep MySQL running if needed for the next session. Stopping the collector can make its status stale after the health interval; stored events and alerts remain available.
-
-## Demonstrate using existing recorded evidence
-
-1. Open Overview and explain actual collector health, stored security events, and alert queue. If collection is stopped, describe the stale state accurately.
-2. Explore the Events page and select an event to inspect the host, recorded time and source scope. A missing source is legitimate.
-3. Open the Alerts page. Review a previously detected alert, its source provenance, event evidence and severity. Show a resolved investigation and its history; no new test account is required.
-4. Download the current per-alert PDF and inspect the actual evidence, observations and recommended mitigations. Do not distribute confidential reports without approval.
-5. Open Analytics to demonstrate actual status and response metrics. Explain that MTTA/MTTR reflect test workflow timing, not production performance.
-6. Open Network Atlas to show the configured endpoint site and collector association. The endpoint location is an assigned site, not an attacker location.
-7. Run or show the isolated source-IP integration results. Distinguish test fixtures from live remote security activity.
-
-## Troubleshooting
-
-| Symptom | First check |
-| --- | --- |
-| Dashboard unreachable | Node terminal and exact loopback URL |
-| API unavailable or HTTP 503 | MySQL service, backend preflight, backend error log |
-| Collector heartbeat online but Security errors | Elevated PowerShell and access to Security log; do not weaken Windows policy |
-| No new alerts | Detector process, stored event types, configured threshold, backlog and UTC event time |
-| Source IP not recorded | Trigger event evidence. Local activity may lack a remote address |
-| Missing public location | Bundled lookup availability and IP scope; never fabricate an estimate |
-| HTTP 401 | Sign in again with a valid account |
-| HTTP 403 | Check the user's role or alert ownership |
-| HTTP 409 on alert action | Reopen alert details; compare history and current version before retrying |
-| PDF export inconsistency | Refresh alert and retry after ongoing edits finish |
-
-Never open firewall ports or change security policy simply to populate a demonstration. For test coverage use automated isolated fixtures.
-
-## Backup and maintenance
-
-Take and retain a protected database backup before migrations or destructive administrative changes; verify the exact target schema and backup restoration plan. Stop the appropriate application processes before changing code. For file-installed upgrades, retain the named external backups and review changes.txt before rolling back. Rolling back source code does not roll back database schema or remove data. Do not downgrade migration 0005 just to undo a frontend change; its downgrade drops workflow data.
-
-The runtime is a local demonstration environment. Keep backend and frontend bound to loopback and avoid committing `.env`, protected credentials, database exports, local logs, private reports, checkpoint directories or virtual environments.
+- Retention: consult event-retention-archival.md for preview, bounded copy,
+  manifest continuation and integrity verification. No deletion is enabled.
+- Database: consult database-backup-restore.md for source backup, offline
+  verification and isolated restore; keep dump files access-controlled.
+- Release: consult deployment-packaging.md for source archive, SHA-256
+  manifest, preflight and verification. Test the intended committed revision.
+- Troubleshooting: check MySQL service and readiness, supervisor status,
+  then its bounded private logs. Verify correct asset/collector registration,
+  time window, exact channel/provider, privileges and available journal
+  metadata before assuming event ingestion failed. Do not share raw logs
+  or credentials in a public issue.
