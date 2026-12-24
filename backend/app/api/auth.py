@@ -20,6 +20,7 @@ from app.core.auth import (
     get_db,
     require_roles
 )
+from app.core.login_guard import LoginGuard, LoginThrottled, get_login_guard
 from app.core.security import (
     hash_password,
     verify_password,
@@ -50,21 +51,34 @@ class LoginResponse(BaseModel):
 @router.post(
     "/auth/login",
     response_model=LoginResponse,
+    responses={429: {"description": "Login temporarily limited; see Retry-After"}},
     tags=["Authentication"]
 )
 def login(
     request: LoginRequest,
     response: Response,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    guard: LoginGuard = Depends(get_login_guard)
 ):
-
     email = str(request.email).lower()
     password = request.password.get_secret_value()
+    try:
+        with guard.admit(email):
+            return _authenticate(email, password, db, response)
+    except LoginThrottled as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Try again later.",
+            headers={"Retry-After": str(exc.retry_after), "Cache-Control": "no-store"}
+        ) from None
 
+
+def _authenticate(email: str, password: str, db: Session, response: Response):
     if not password or len(password) > 128:
         raise HTTPException(
             status_code=401,
-            detail="Invalid email or password."
+            detail="Invalid email or password.",
+            headers={"Cache-Control": "no-store"}
         )
 
     result = db.execute(
@@ -72,6 +86,11 @@ def login(
         .join(Role, User.role_id == Role.id)
         .where(User.email == email)
     ).one_or_none()
+
+    # SQL collation may compare additional Unicode spellings as equal. Do
+    # not accept a second spelling that bypasses the normalized-email budget.
+    if result is not None and result[0].email.lower() != email:
+        result = None
 
     stored_hash = (
         result[0].password_hash
@@ -87,7 +106,8 @@ def login(
     if result is None or not password_valid:
         raise HTTPException(
             status_code=401,
-            detail="Invalid email or password."
+            detail="Invalid email or password.",
+            headers={"Cache-Control": "no-store"}
         )
 
     user, role = result
@@ -95,7 +115,8 @@ def login(
     if not user.is_active or role.name not in ALLOWED_ROLES:
         raise HTTPException(
             status_code=401,
-            detail="Invalid email or password."
+            detail="Invalid email or password.",
+            headers={"Cache-Control": "no-store"}
         )
 
     if password_needs_rehash(user.password_hash):
@@ -109,7 +130,8 @@ def login(
     except RuntimeError:
         raise HTTPException(
             status_code=503,
-            detail="Authentication service unavailable."
+            detail="Authentication service unavailable.",
+            headers={"Cache-Control": "no-store"}
         )
 
     response.headers["Cache-Control"] = "no-store"

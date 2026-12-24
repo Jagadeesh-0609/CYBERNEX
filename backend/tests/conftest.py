@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core.auth import get_db
+from app.core import login_guard as login_guard_module
+from app.core.login_guard import LoginGuard
 from app.core.security import hash_password
 from app.main import app
 from app.models import Base, Role, User
@@ -17,6 +19,14 @@ from app.models import Base, Role, User
 
 # Test-only password. Never used with a real administrator account.
 TEST_SOC_PASSWORD = "CyberNex-SOC-Test-Only-2026"
+
+
+@pytest.fixture(autouse=True)
+def fresh_login_guard(monkeypatch):
+    # Each test has an isolated authentication budget, just like its DB.
+    guard = LoginGuard()
+    monkeypatch.setattr(login_guard_module, "_LOGIN_GUARD", guard)
+    return guard
 
 
 @pytest.fixture(scope="session")
