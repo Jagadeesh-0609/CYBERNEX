@@ -1568,3 +1568,47 @@ dialog.alert-dialog > .bar {
 .case-choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .case-choices button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 #case-act { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px; }
+
+/* Personal alert notifications. The count remains visible on narrow headers. */
+#notification-badge {
+  padding: 8px 9px;
+  color: var(--ink);
+  flex: 0 0 auto;
+  gap: 5px;
+}
+.notification-count {
+  font: 700 11px/1.4 Inter, sans-serif;
+  min-width: 1.35em;
+  text-align: center;
+  color: var(--muted);
+}
+#notification-badge.has-unread .notification-count {
+  background: var(--soft);
+  color: var(--blue);
+  border-radius: 10px;
+  padding: 2px 5px;
+}
+.notification-list { list-style: none; padding: 0; margin: 12px 0; }
+.notification-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.notification-item.unread { border-left: 3px solid var(--blue); padding-left: 7px; }
+.notification-main { min-width: 0; display: grid; gap: 6px; }
+.notification-main strong { overflow-wrap: anywhere; }
+.notification-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+.notification-state { font-weight: bold; }
+.unread .notification-state { color: var(--blue); }
+.notification-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+.notification-pagination { display: flex; gap: 8px; justify-content: flex-end; }
+.notification-empty { text-align: center; padding: 30px 10px; }
+@media (max-width: 600px) {
+  .notification-item { align-items: stretch; flex-direction: column; }
+  .notification-actions { justify-content: flex-start; }
+  #notification-badge { padding: 7px 5px; }
+  header #search { min-width: 0; }
+}

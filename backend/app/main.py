@@ -14,6 +14,7 @@ from app.api.threat import router as threat_router
 from app.api.assets import router as asset_router
 from app.api.events import router as event_router
 from app.api.alerts import router as alert_router
+from app.api.notifications import router as notifications_router
 from app.api.analytics import router as analytics_router
 
 
@@ -33,6 +34,7 @@ app.include_router(threat_router)
 app.include_router(asset_router)
 app.include_router(event_router)
 app.include_router(alert_router)
+app.include_router(notifications_router)
 app.include_router(analytics_router)
 
 
