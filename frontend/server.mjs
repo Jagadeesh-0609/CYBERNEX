@@ -12,6 +12,7 @@ const files = {
   "/notifications.mjs": "text/javascript",
   "/escalations.mjs": "text/javascript",
   "/hunting.mjs": "text/javascript",
+  "/retention.mjs": "text/javascript",
   "/map.js": "text/javascript",
   "/icons.js": "text/javascript",
   "/terrain.webp": "image/webp",
