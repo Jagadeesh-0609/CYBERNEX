@@ -4,6 +4,7 @@ import { createAlertPdf, ruleTitle } from "./report.mjs";
 import { loginThrottleMessage } from "./login.mjs";
 import { badgeState, notificationList } from "./notifications.mjs";
 import { escalationList } from "./escalations.mjs";
+import { huntPreset, huntForm, buildHuntQuery, huntList, huntDetails } from "./hunting.mjs";
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -21,6 +22,7 @@ const when = (t) =>
 const alias = {
   Overview: "LayoutDashboard",
   Events: "Activity",
+  "Threat hunting": "Search",
   Alerts: "ShieldAlert",
   Notifications: "Bell",
   Escalations: "Clock3",
@@ -72,6 +74,7 @@ let token = "",
   paused = false,
   rows = [],
   busy = false;
+let hunting = null;
 const isAdmin = () => user?.role === "admin";
 const adminPages = ["Users", "Admin audit", "Analysts"];
 const content = $("#content"),
@@ -267,6 +270,7 @@ function signout(reason = "") {
   sensors = [];
   networkEvents = [];
   filters.replaceChildren();
+  hunting = null;
   machine = null;
   view = {};
   selected = null;
@@ -358,7 +362,7 @@ $("#login").onsubmit = async (e) => {
       esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
-      Monitor: ["Overview", "Events", "Alerts", "Notifications", "Escalations", "Incidents", "Threat intelligence", "File observations"],
+      Monitor: ["Overview", "Events", "Threat hunting", "Alerts", "Notifications", "Escalations", "Incidents", "Threat intelligence", "File observations"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "ATT&CK coverage", "Analysts"] : ["Analytics", "ATT&CK coverage"],
@@ -391,7 +395,7 @@ $("#login").onsubmit = async (e) => {
 $("#logout").onclick = () => signout();
 $("#menu").onclick = () => $("aside").classList.toggle("show");
 $("#close").onclick = () => dialog.close();
-$("#refresh").onclick = () => load();
+$("#refresh").onclick = () => page === "Threat hunting" ? runHunt() : load();
 $("#pause").onclick = () => {
   paused = !paused;
   pauseLabel();
@@ -436,6 +440,7 @@ function go(next, fields = {}) {
   detach?.();
   detach = null;
   page = next;
+  hunting = null;
   if (page === "Alerts") {
     channel.notice = false;
     channel.dirty = false;
@@ -454,6 +459,7 @@ function go(next, fields = {}) {
       Overview: "Security overview",
       Network: "Network atlas",
       Events: "Event explorer",
+      "Threat hunting": "Threat hunting & advanced search",
       Alerts: "Alert queue",
       Notifications: "Alert notifications",
       Escalations: "Alert escalation & SLA",
@@ -473,10 +479,33 @@ function go(next, fields = {}) {
   ].includes(page);
   pauseLabel();
   filters.innerHTML =
-    page === "Events" || page === "Alerts"
+    page === "Threat hunting" ? huntForm() : page === "Events" || page === "Alerts"
       ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>CYBERNEX/File</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
       : page === "Escalations" ? `<form class="tools"><select name="state" aria-label="SLA state"><option value="">All SLA states</option><option value="overdue">Overdue</option><option value="due_soon">Due soon</option><option value="on_track">On track</option><option value="unavailable">Unavailable</option></select><select name="severity" aria-label="Severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>`
       : page === "Notifications" ? '<form class="tools"><select name="unread_only" aria-label="Notification read status"><option value="">All notifications</option><option value="true">Unread only</option></select><button>Apply</button><button type="button" id="reset">Reset</button></form>' : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "File observations" ? `<form class="tools"><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
+  if (page === "Threat hunting") {
+    const form = filters.firstChild;
+    form.elements.window.onchange = () => {
+      const custom = form.elements.window.value === "custom";
+      form.querySelector(".hunt-custom").hidden = !custom;
+      for (const name of ["start","end"]) {
+        form.elements[name].disabled = !custom;
+        form.elements[name].required = custom;
+      }
+    };
+    form.elements.preset.onchange = () => {
+      for (const [key,value] of Object.entries(huntPreset(form.elements.preset.value)))
+        form.elements[key].value = value;
+    };
+    for (const key of ["channel","provider","event_id"]) form.elements[key].oninput = () => {
+      form.elements.preset.value = "";
+    };
+    form.onsubmit = e => { e.preventDefault(); runHunt(); };
+    $("#reset").onclick = () => go(page);
+    window.scrollTo(0,0);
+    runHunt();
+    return;
+  }
   if (filters.firstChild) {
     for (const [k, v] of Object.entries(fields))
       if (v) filters.firstChild.elements[k].value = v;
@@ -490,6 +519,29 @@ function go(next, fields = {}) {
   window.scrollTo(0, 0);
   load();
 }
+function runHunt() {
+  if (page !== "Threat hunting" || !token) return;
+  const form = filters.firstChild;
+  if (!form.reportValidity()) return;
+  try {
+    const query = buildHuntQuery(Object.fromEntries(new FormData(form)));
+    hunting = {query, cursors:[null], index:0, next:null};
+    rows = [];
+    content.replaceChildren();
+    load();
+  } catch (err) {
+    ++seq;
+    busy = false;
+    hunting = null;
+    rows = [];
+    content.replaceChildren();
+    $("#refresh").disabled = false;
+    $("#error").hidden = false;
+    $("#error").textContent = err.message;
+    $("#sync").textContent = "Search not run";
+    $("#sync").className = "warn";
+  }
+}
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -500,6 +552,25 @@ document.addEventListener("click", (e) => {
     window.scrollTo(0, 0);
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
+  if (page === "Threat hunting") {
+    if (b.hasAttribute("data-hunt-item")) {
+      const item = rows[Number(b.dataset.huntItem)];
+      if (item) modal("Event record / #" + item.id, huntDetails(item, titleFor(item)));
+    }
+    if (hunting && !busy && (b.hasAttribute("data-hunt-next") || b.hasAttribute("data-hunt-prev"))) {
+      if (b.hasAttribute("data-hunt-next") && hunting.next) {
+        hunting.cursors = hunting.cursors.slice(0, hunting.index+1);
+        hunting.cursors.push(hunting.next);
+        hunting.index++;
+      } else if (b.hasAttribute("data-hunt-prev") && hunting.index>0) {
+        hunting.index--;
+      } else return;
+      hunting.next = null;
+      rows = [];
+      content.replaceChildren();
+      load();
+    }
+  }
   if (b.dataset.notificationRead && page === "Notifications") markNotificationRead(b);
   if (b.dataset.escalationReview && page === "Escalations") {
     const item = rows.find(row => row.alert_id === Number(b.dataset.escalationReview));
@@ -1858,6 +1929,16 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Threat hunting") {
+      if (!hunting) throw Error("Set search filters and select Search events.");
+      const request = hunting;
+      const cursor = request.cursors[request.index];
+      const data = await api("events/hunt", {...request.query, ...(cursor ? {cursor} : {})});
+      if (id !== seq || request !== hunting) return;
+      rows = data.items;
+      request.cursors[request.index] = data.page_cursor;
+      request.next = data.next_cursor;
+      html = huntList(data, request.query, request.index+1, titleFor);
     } else if (page === "Escalations") {
       const params = new URLSearchParams({limit:25,offset});
       if (filters.firstChild) for (const [k,v] of new FormData(filters.firstChild)) if (v) params.set(k,v);

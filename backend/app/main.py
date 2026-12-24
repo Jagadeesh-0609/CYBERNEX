@@ -13,6 +13,7 @@ from app.api.network import router as network_router
 from app.api.threat import router as threat_router
 from app.api.assets import router as asset_router
 from app.api.events import router as event_router
+from app.api.hunting import router as hunting_router
 from app.api.alerts import router as alert_router
 from app.api.notifications import router as notifications_router
 from app.api.escalations import router as escalations_router
@@ -34,6 +35,7 @@ app.include_router(network_router)
 app.include_router(threat_router)
 app.include_router(asset_router)
 app.include_router(event_router)
+app.include_router(hunting_router)
 app.include_router(alert_router)
 app.include_router(notifications_router)
 app.include_router(escalations_router)
