@@ -1,4 +1,5 @@
 import { local } from "./network.mjs";
+import { apiResponseHeaders } from "./public/login.mjs";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 const host = "127.0.0.1:5173";
@@ -7,6 +8,7 @@ const files = {
   "/console.css": "text/css",
   "/app.js": "text/javascript",
   "/report.mjs": "text/javascript",
+  "/login.mjs": "text/javascript",
   "/map.js": "text/javascript",
   "/icons.js": "text/javascript",
   "/terrain.webp": "image/webp",
@@ -63,7 +65,7 @@ http
           headers,
         },
         (r) => {
-          res.writeHead(r.statusCode, { "Content-Type": "application/json" });
+          res.writeHead(r.statusCode, apiResponseHeaders(r.statusCode, r.headers));
           r.on("error", () => res.destroy()).pipe(res);
         },
       );

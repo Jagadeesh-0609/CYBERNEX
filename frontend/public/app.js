@@ -1,6 +1,7 @@
 import { attachMap } from "./map.js";
 import { icons } from "./icons.js";
 import { createAlertPdf, ruleTitle } from "./report.mjs";
+import { loginThrottleMessage } from "./login.mjs";
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -247,6 +248,8 @@ async function api(path, data) {
   if (session !== token) throw Error("Session ended.");
   if (res.status === 401 && session)
     signout("Your session ended. Sign in again.");
+  if (res.status === 429 && path === "auth/login")
+    throw Error(loginThrottleMessage(res.headers.get("Retry-After")));
   if (!res.ok)
     throw Error(
       {
@@ -254,6 +257,7 @@ async function api(path, data) {
         403: "Your role or assignment does not allow this action.",
         409: path.startsWith("threat-intelligence") ? "Indicator changed or conflicting entry. Refresh and review." : path.startsWith("incidents") ? "Incident conflict, invalid transition, or alert already linked. Refresh and review." : path.startsWith("users") ? "Account conflict, unchanged access, or protected self-access. Refresh and check the request." : "Alert changed or transition unavailable. Reopen the alert to refresh.",
         422: "Check the submitted fields.",
+        429: "Too many requests. Try again shortly.",
         502: "Start the API on port 8001 and retry.",
         503: "Backend service unavailable.",
       }[res.status] || "Request failed (" + res.status + ").",
