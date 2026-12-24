@@ -1,108 +1,92 @@
 # CYBERNEX
 
-**A local Security Operations Center (SOC) platform for Windows security monitoring and incident investigation.**
+**A local Security Operations Center (SOC) platform for live endpoint monitoring, detection and incident investigation.**
 
-CYBERNEX ingests real Windows event records, detects defined security activity, organizes alerts into an analyst workflow and exports evidence-based PDF reports. It is designed as a practical security engineering project that can be demonstrated on a configured local Windows installation.
+CYBERNEX collects real security telemetry, generates evidence-linked alerts, and supports investigation from a browser-based analyst console. Built as a security engineering project for an authorized Windows and Kali Linux lab, it focuses on traceable evidence rather than simulated dashboard metrics.
 
-## Platform capabilities
+## Capabilities
 
-| Area | Capability |
+| Area | Functionality |
 | --- | --- |
-| Collection | Windows System and Security channels, collector registration, heartbeat, checkpointed ingestion and duplicate handling |
-| Detection | Six Windows authentication, account lifecycle and audit activity rules |
-| Alert operations | Evidence retrieval, severity, analyst ownership, acknowledgement, investigation, resolution and versioned activity history |
-| Security analytics | Event volume, channel and event distribution, outstanding alerts, collector health, MTTA, MTTR and analyst activity |
-| Network visibility | Endpoint atlas, registered collector topology, source IP extraction and offline country/scope estimates |
-| Reporting | Downloadable, per-alert PDF evidence reports with potential attack categories, analyst notes and suggested mitigations |
-| Access control | JWT-authenticated local API and role-based access for administrators, analysts and viewers |
+| Collection | Windows System and Security events, TCP connection and SHA-256 file observations; optional Kali Linux journal metadata through a scoped TLS relay |
+| Detection | Eight registered rules covering Windows security activity, imported Suricata IDS alerts and IOC matches |
+| Investigation | Event explorer, threat hunting, alert evidence, analyst assignment, status history, incidents, PDF evidence reports |
+| Intelligence | Local IP/domain/SHA-256 indicators, opt-in external reputation checks, versioned ATT&CK rule associations |
+| Visibility | Asset inventory, collector heartbeats, endpoint atlas, registration topology, local country estimates and security analytics |
+| Operations | Notifications, escalation targets, event retention preview and verified archive copies, isolated database restore validation, supervised local processes |
+| Access and protection | JWT authentication, role-based authorization, login throttling, collector-scoped credentials, API request bounds, response protections and audit history |
+| Release | Reviewed dependency pins, configuration preflight, committed-source ZIP packaging and SHA-256 verification |
 
 ## Architecture
 
-```mermaid
+~~~mermaid
 flowchart LR
-    W["Windows event logs<br/>System + Security"] --> C["PowerShell collector"]
-    C -->|"Authenticated batches + heartbeat"| A["FastAPI"]
-    A --> D[("MySQL 8")]
-    D --> R["Detection worker<br/>CNX-001 to CNX-006"]
-    R --> D
-    U["SOC analyst"] --> F["Node.js dashboard<br/>HTML / CSS / JS"]
-    F -->|"Bearer-authenticated API"| A
-    F --> G["Offline IP country / scope"]
-    F --> P["Alert PDF export"]
-```
+    W["Windows endpoint"] --> C["PowerShell collector"]
+    L["Kali journal metadata"] --> T["Scoped lab TLS relay"]
+    C --> API["FastAPI loopback API"]
+    T --> API
+    API --> DB[("MySQL 8")]
+    D["Detection worker"] --> DB
+    U["Authorized analyst"] --> F["Node.js dashboard"]
+    F --> API
+    F --> G["Offline IP / city reference data"]
+    F --> P["Evidence PDF"]
+~~~
 
-The collector records evidence; the detection worker creates alerts; the dashboard reads alert data and lets authorized analysts investigate. The collector and detection worker run independently of the UI. No source IP, location or attack is invented to populate a chart.
+The Linux collector is an optional private-lab telemetry path, not a Linux attack-detection engine. Network geolocation is an approximate country estimate; assigned sites are analyst annotations, not device tracking.
 
-## Technology stack
+## Stack
 
-- Python 3.11, FastAPI, Uvicorn, SQLAlchemy, PyMySQL and Alembic.
-- MySQL 8 for configured local runtime; isolated SQLite fixtures for automated backend testing.
-- Windows PowerShell event collector and foreground detection worker.
-- Node.js 22/24 and standard browser modules; the frontend does not require an npm installation.
-- Offline IPv4/IPv6 country data, local city lookup, geographic atlas and browser-generated PDF output.
+Python 3.11, FastAPI, Uvicorn, SQLAlchemy, Alembic, MySQL 8, pytest, Windows PowerShell, Node.js and browser JavaScript/CSS. Alembic schema revision: **0012**.
 
-## Run a configured development installation
+The frontend uses locally bundled assets; no npm installation is needed for the existing Node server. External threat reputation integrations are disabled by default and require explicit operator consent.
 
-The steps below assume the database, application credentials, Python virtual environment and at least one active collector have already been provisioned. For installation/bootstrap details use the existing project setup documentation. See [operations](docs/v1-operations.md) for prerequisites, start/stop order and troubleshooting.
+## Run a configured local installation
 
-Start one process per terminal, from the checkout on Windows. Keep the configured application and migration credentials separate.
+Prerequisites: compatible Windows system, Python virtual environment with reviewed dependencies, Node, MySQL and existing database/application credentials and schema. Fresh-machine provisioning is a separate operator task; the source package does not contain a database or credentials.
 
-| Component | Command |
-| --- | --- |
-| Backend (from `backend`) | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start-dev.ps1` |
-| Collector (from repo root, elevated for Security logs) | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\collectors\windows\collector.ps1 -CollectorId 7` |
-| Detector (from `backend`) | `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\run-detection.ps1 -Watch` |
-| Dashboard (from repo root) | `node .\frontend\server.mjs` |
+From a normal PowerShell terminal at the repository root:
 
-Use the active collector ID issued for your installation; 7 is the example exercised during development. Keep the services bound to loopback. Open the [dashboard](http://127.0.0.1:5173/) or [API documentation](http://127.0.0.1:8001/docs).
+~~~powershell
+.\backend\.venv\Scripts\python.exe .\ops\release_bundle.py preflight --root .
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\ops\run-local-stack.ps1 -Mode run -Profile stack
+~~~
 
-## Detection coverage
+From a separate normal terminal:
 
-| ID | Windows evidence | Default severity |
-| --- | --- | --- |
-| CNX-001 | Repeated failed logons (4625) | Medium |
-| CNX-002 | Matching network/remote successful logon after repeated failures (4624, 4625) | High |
-| CNX-003 | User account creation (4720) | Medium |
-| CNX-004 | User account deletion (4726) | Medium |
-| CNX-005 | Account lockout (4740) | Medium |
-| CNX-006 | Security audit log clearance (1102) | Critical |
+~~~powershell
+Invoke-RestMethod http://127.0.0.1:8001/api/v1/health/ready
+~~~
 
-These are review signals, not proof of an attack. The application does not automatically disable accounts, change firewall rules or clear audit logs.
+Open the [local dashboard](http://127.0.0.1:5173/) or [API documentation](http://127.0.0.1:8001/docs). To collect live Windows evidence, use the separately elevated collector profile with your own registered ID, following the [operations runbook](docs/v1-operations.md). The Kali relay is opt-in; follow its separate lab guide.
 
-## Verification
+## Validation
 
-From the repository root, use the existing virtual environment:
-
-```powershell
-Set-Location .\backend
-.\.venv\Scripts\python.exe -m pytest tests -q
-Set-Location ..
-node --test .\frontend\network.test.mjs .\frontend\report.test.mjs
-```
-
-Latest development regression (23 December 2026): **226 backend tests passed, 14 frontend tests passed**, one known test-client deprecation warning. Live local event ingestion, account creation/deletion alert generation, acknowledgement, ownership, investigation, resolution, analytics and PDF export were exercised. Automatic IP extraction, offline country/scope estimation and reporting were verified in isolated integration tests; live remote-IP alert validation remains outstanding. See the [validation record](docs/v1-validation.md) for evidence and limitations.
+The 24 December 2026 Windows development baseline (PR #24, merge 8a6bfd3) passed **689 backend tests (1 platform-dependent skip)** and **41 frontend tests** (latest frontend run at PR #23; frontend unchanged in PR #24). Live Windows and Linux journal collection, authenticated dashboard access, verified archive copying, isolated database restore, targeted API protections and committed-source deployment verification were exercised. See the [validation evidence](docs/v1-validation.md) for exact checkpoints and limitations.
 
 ## Documentation
 
 - [System architecture and trust boundaries](docs/v1-architecture.md)
 - [Local operations and demonstration runbook](docs/v1-operations.md)
 - [Validation record](docs/v1-validation.md)
-- [Release notes for the v1.0.0 milestone](docs/v1-release-notes.md)
-- [Detection rule details](docs/CNX-001.md), [CNX-002](docs/CNX-002.md), [CNX-003–006](docs/CNX-003-006.md)
-- [Alert lifecycle](docs/alert-lifecycle.md) and [security analytics](docs/security-analytics.md)
-- [Dashboard guide and data credits](frontend/README.md)
-- [PDF reporting](docs/alert-reporting.md) and [dashboard refinement](docs/dashboard-finalization.md)
+- [v1.0.0 release notes](docs/v1-release-notes.md)
+- [Threat hunting](docs/threat-hunting.md)
+- [ATT&CK associations](docs/attack-mapping.md)
+- [Threat reputation and audit](docs/advanced-threat-intelligence.md)
+- [Retention and archival](docs/event-retention-archival.md)
+- [Database backup and restore](docs/database-backup-restore.md)
+- [Service and collector automation](docs/service-collector-automation.md)
+- [Multi-endpoint lab validation](docs/multi-endpoint-validation.md)
+- [Security assessment](docs/security-assessment.md)
+- [Deployment packaging](docs/deployment-packaging.md)
+- [Dashboard usage and data credits](frontend/README.md)
 
 ## Scope and responsible use
 
-CYBERNEX is a local-development SOC/Windows detection project, not a production SIEM or an endpoint protection product. It does not monitor arbitrary Internet traffic, identify people from IP addresses, guarantee delivery, or provide automated containment. Country estimates use offline data and can be inaccurate. Private/loopback addresses receive network scope, not fabricated geography. Endpoint sites are analyst-assigned city annotations, not device tracking.
+Use only authorized endpoints and retain the loopback/private-lab boundaries. CYBERNEX is a tested educational/local SOC implementation, not a certified production SIEM, endpoint protection product, or automated containment system. Alerts indicate review-worthy evidence, not proof of compromise. No blanket guarantee of security, availability, scale or detection effectiveness is claimed.
 
-Use only authorized systems, preserve logs and restrict access to raw events and confidential reports. Never commit credentials, collector keys, database exports, identifiable reports or logs. Production deployment, scaling, service supervision, TLS and stronger operational hardening need separate design and validation.
+Do not commit passwords, API keys, certificates' private keys, database exports, raw event archives, screenshots with private identifiers, or identifiable reports. Review committed contents and the release archive before publication. Historical setup instructions remain in Git history (and in README.pre-v1.md if already present).
 
 ## Credits
 
-IP country data by [DB-IP](https://db-ip.com/) (CC BY 4.0), city information from GeoNames, geographic reference data from Natural Earth and world-atlas. The dashboard retains third-party license notices and attributions in `frontend/`. See the dashboard guide for details.
-
-## Previous setup reference
-
-The [previous project README](README.pre-v1.md) is preserved verbatim for bootstrap reference. Use the v1 operations runbook for current startup and validation instructions. Review historical instructions before using them.
+IP country data by [DB-IP](https://db-ip.com/) (CC BY 4.0), city information from GeoNames, geographic reference data from Natural Earth and world-atlas. Third-party license notices and dashboard asset attributions are retained under frontend/. Refer to the dashboard guide.
