@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import check_database
+from app.core.request_guard import RequestGuard, SECURITY_HEADERS, validation_summary
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
 from app.api.incidents import router as incident_router
@@ -29,6 +30,8 @@ app = FastAPI(
     version="0.1.0"
 )
 
+app.add_middleware(RequestGuard)
+
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(incident_router)
@@ -51,16 +54,7 @@ async def validation_error_handler(
 ):
     return JSONResponse(
         status_code=422,
-        content={
-            "detail": "Invalid request data.",
-            "errors": [
-                {
-                    "location": error["loc"],
-                    "type": error["type"]
-                }
-                for error in exc.errors()
-            ]
-        }
+        content=validation_summary(exc.errors())
     )
 
 
@@ -79,6 +73,17 @@ async def database_error_handler(
         content={
             "detail": "Database service unavailable."
         }
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception):
+    # Starlette's outer 500 handler can bypass user middleware.
+    logger.error("Unexpected API failure: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error."},
+        headers=SECURITY_HEADERS
     )
 
 
