@@ -3,6 +3,7 @@ import { icons } from "./icons.js";
 import { createAlertPdf, ruleTitle } from "./report.mjs";
 import { loginThrottleMessage } from "./login.mjs";
 import { badgeState, notificationList } from "./notifications.mjs";
+import { escalationList } from "./escalations.mjs";
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -22,6 +23,7 @@ const alias = {
   Events: "Activity",
   Alerts: "ShieldAlert",
   Notifications: "Bell",
+  Escalations: "Clock3",
   Incidents: "FolderSearch",
   Assets: "Monitor",
   Collectors: "Radio",
@@ -356,7 +358,7 @@ $("#login").onsubmit = async (e) => {
       esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
-      Monitor: ["Overview", "Events", "Alerts", "Notifications", "Incidents", "Threat intelligence", "File observations"],
+      Monitor: ["Overview", "Events", "Alerts", "Notifications", "Escalations", "Incidents", "Threat intelligence", "File observations"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "ATT&CK coverage", "Analysts"] : ["Analytics", "ATT&CK coverage"],
@@ -454,6 +456,7 @@ function go(next, fields = {}) {
       Events: "Event explorer",
       Alerts: "Alert queue",
       Notifications: "Alert notifications",
+      Escalations: "Alert escalation & SLA",
       Incidents: "Incident management",
       "Threat intelligence": "Threat intelligence",
       "File observations": "File hash observations",
@@ -472,6 +475,7 @@ function go(next, fields = {}) {
   filters.innerHTML =
     page === "Events" || page === "Alerts"
       ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>CYBERNEX/File</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
+      : page === "Escalations" ? `<form class="tools"><select name="state" aria-label="SLA state"><option value="">All SLA states</option><option value="overdue">Overdue</option><option value="due_soon">Due soon</option><option value="on_track">On track</option><option value="unavailable">Unavailable</option></select><select name="severity" aria-label="Severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>`
       : page === "Notifications" ? '<form class="tools"><select name="unread_only" aria-label="Notification read status"><option value="">All notifications</option><option value="true">Unread only</option></select><button>Apply</button><button type="button" id="reset">Reset</button></form>' : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "File observations" ? `<form class="tools"><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
   if (filters.firstChild) {
     for (const [k, v] of Object.entries(fields))
@@ -497,6 +501,10 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
   if (b.dataset.notificationRead && page === "Notifications") markNotificationRead(b);
+  if (b.dataset.escalationReview && page === "Escalations") {
+    const item = rows.find(row => row.alert_id === Number(b.dataset.escalationReview));
+    if (item) inspect({id: item.alert_id}, false, true);
+  }
   if (b.dataset.notificationReview && page === "Notifications") {
     const item = rows.find(row => row.alert_id === Number(b.dataset.notificationReview));
     if (item) inspect({id: item.alert_id}, false, true);
@@ -1850,6 +1858,13 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Escalations") {
+      const params = new URLSearchParams({limit:25,offset});
+      if (filters.firstChild) for (const [k,v] of new FormData(filters.firstChild)) if (v) params.set(k,v);
+      const data = await api("escalations?" + params);
+      if (id !== seq) return;
+      rows = data.items;
+      html = escalationList(data, offset, 25);
     } else if (page === "Notifications") {
       const unreadOnly = filters.firstChild?.elements.unread_only.value === "true";
       const params = new URLSearchParams({limit: notificationPageSize, offset, unread_only: unreadOnly});
@@ -2142,7 +2157,7 @@ async function inspect(item, success = false, fromFeed = false) {
         await api(path + "/actions", data);
         if (token && (fromFeed || page === "Alerts")) {
           poll();
-          if (page === "Alerts" || page === "Overview") load();
+          if (page === "Alerts" || page === "Overview" || page === "Escalations") load();
           if (dialog.open && id === inspection) inspect(item, true, fromFeed);
         }
       } catch (err) {
