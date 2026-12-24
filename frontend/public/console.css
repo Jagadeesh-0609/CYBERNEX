@@ -1671,3 +1671,7 @@ dialog.alert-dialog > .bar {
 .hunt-form .bar { flex-wrap: wrap; gap: 8px; }
 .hunt-form .bar .note { margin: 0; }
 @media (max-width: 680px) { .hunt-query { grid-template-columns: 1fr; } }
+
+/* Retention preview: age is an ad-hoc query, not a saved configuration. */
+.retention-age { display: flex; align-items: center; gap: 10px; }
+.retention-age input { width: 100px; margin: 0; padding: 8px; }

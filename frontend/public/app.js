@@ -5,6 +5,7 @@ import { loginThrottleMessage } from "./login.mjs";
 import { badgeState, notificationList } from "./notifications.mjs";
 import { escalationList } from "./escalations.mjs";
 import { huntPreset, huntForm, buildHuntQuery, huntList, huntDetails } from "./hunting.mjs";
+import { retentionForm, retentionView } from "./retention.mjs";
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -34,6 +35,7 @@ const alias = {
   Analysts: "Users",
   Users: "Users",
   "Admin audit": "Activity",
+  Retention: "FolderSearch",
   Refresh: "RefreshCw",
   Time: "Clock3",
   Network: "Network",
@@ -76,7 +78,7 @@ let token = "",
   busy = false;
 let hunting = null;
 const isAdmin = () => user?.role === "admin";
-const adminPages = ["Users", "Admin audit", "Analysts"];
+const adminPages = ["Users", "Admin audit", "Analysts", "Retention"];
 const content = $("#content"),
   dialog = $("dialog"),
   filters = $("#filters"),
@@ -366,7 +368,7 @@ $("#login").onsubmit = async (e) => {
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "ATT&CK coverage", "Analysts"] : ["Analytics", "ATT&CK coverage"],
-      ...(isAdmin() ? { Administration: ["Users", "Admin audit"] } : {}),
+      ...(isAdmin() ? { Administration: ["Users", "Admin audit", "Retention"] } : {}),
     })
       .map(
         ([title, items]) =>
@@ -470,6 +472,7 @@ function go(next, fields = {}) {
       Analysts: "Analyst activity",
       Users: "User management",
       "Admin audit": "Account administration audit",
+      Retention: "Event retention & archival",
     }[page] || page;
   period.hidden = $("#pause").hidden = ![
     "Overview",
@@ -479,7 +482,7 @@ function go(next, fields = {}) {
   ].includes(page);
   pauseLabel();
   filters.innerHTML =
-    page === "Threat hunting" ? huntForm() : page === "Events" || page === "Alerts"
+    page === "Retention" ? retentionForm() : page === "Threat hunting" ? huntForm() : page === "Events" || page === "Alerts"
       ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>CYBERNEX/File</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
       : page === "Escalations" ? `<form class="tools"><select name="state" aria-label="SLA state"><option value="">All SLA states</option><option value="overdue">Overdue</option><option value="due_soon">Due soon</option><option value="on_track">On track</option><option value="unavailable">Unavailable</option></select><select name="severity" aria-label="Severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>`
       : page === "Notifications" ? '<form class="tools"><select name="unread_only" aria-label="Notification read status"><option value="">All notifications</option><option value="true">Unread only</option></select><button>Apply</button><button type="button" id="reset">Reset</button></form>' : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "File observations" ? `<form class="tools"><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
@@ -1929,6 +1932,12 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Retention") {
+      const days = filters.firstChild.elements.days.value;
+      const params = new URLSearchParams({days});
+      const data = await api("retention/preview?" + params);
+      if (id !== seq) return;
+      html = retentionView(data);
     } else if (page === "Threat hunting") {
       if (!hunting) throw Error("Set search filters and select Search events.");
       const request = hunting;
