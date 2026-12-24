@@ -23,3 +23,5 @@ from app.models.reputation import IndicatorAudit, ReputationPolicy, ReputationCh
 # Register transactional event-count maintenance for all ORM event inserts.
 from app.models.event import EventSecondCount
 from app import event_rollup as _event_rollup
+
+from app.models.notification import AlertNotificationRead

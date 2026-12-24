@@ -2,6 +2,7 @@ import { attachMap } from "./map.js";
 import { icons } from "./icons.js";
 import { createAlertPdf, ruleTitle } from "./report.mjs";
 import { loginThrottleMessage } from "./login.mjs";
+import { badgeState, notificationList } from "./notifications.mjs";
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v ?? "—").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -20,6 +21,7 @@ const alias = {
   Overview: "LayoutDashboard",
   Events: "Activity",
   Alerts: "ShieldAlert",
+  Notifications: "Bell",
   Incidents: "FolderSearch",
   Assets: "Monitor",
   Collectors: "Radio",
@@ -81,6 +83,60 @@ $("#refresh").innerHTML = icon("Refresh");
 
 const live = $("#live");
 let channel = null;
+let notifications = null;
+const notificationBadge = $("#notification-badge");
+const notificationPageSize = 25;
+function setNotificationBadge(count, unavailable = false) {
+  const state = badgeState(count, unavailable);
+  notificationBadge.innerHTML = icon("Bell", 18) + '<span class="notification-count">' + state.text + '</span>';
+  notificationBadge.classList.toggle("has-unread", state.active);
+  notificationBadge.title = state.label;
+  notificationBadge.setAttribute("aria-label", state.label);
+}
+setNotificationBadge(null);
+async function pollNotifications() {
+  const state = notifications;
+  if (!state || state.running || !token || document.hidden) return;
+  state.running = true;
+  const epoch = state.epoch;
+  try {
+    const result = await api("notifications/unread-count");
+    if (state !== notifications || epoch !== state.epoch) return;
+    const changed = state.count !== null && state.count !== result.unread_count;
+    state.count = result.unread_count;
+    setNotificationBadge(state.count);
+    if (changed && page === "Notifications" && !offset && !busy && !dialog.open &&
+        !filters.contains(document.activeElement)) load();
+  } catch {
+    if (state === notifications && epoch === state.epoch) setNotificationBadge(null, true);
+  } finally {
+    state.running = false;
+  }
+}
+setInterval(pollNotifications, 5000);
+document.addEventListener("visibilitychange", pollNotifications);
+async function markNotificationRead(button) {
+  const state = notifications;
+  const id = Number(button.dataset.notificationRead);
+  if (!state || !Number.isSafeInteger(id) || id < 1 || !rows.some(row => row.alert_id === id)) return;
+  button.disabled = true;
+  try {
+    await api("notifications/" + id + "/read", {});
+    if (state !== notifications) return;
+    state.epoch++;
+    // Never change the underlying alert; refresh personal receipts from server.
+    if (page === "Notifications") await load();
+    else pollNotifications();
+  } catch (error) {
+    if (state === notifications && page === "Notifications") {
+      $("#error").hidden = false;
+      $("#error").textContent = error.message;
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function alertIP(a) {
   return a.origin ? a.origin.ip : a.source_ip;
 }
@@ -195,6 +251,8 @@ live.addEventListener("click", (e) => {
 
 function signout(reason = "") {
   channel = null;
+  notifications = null;
+  setNotificationBadge(null);
   live.hidden = true;
   live.replaceChildren();
   clearTimeout(expiry);
@@ -298,7 +356,7 @@ $("#login").onsubmit = async (e) => {
       esc(user.role === "viewer" ? "viewer · read only" : user.role) +
       "</p></div>";
     $("nav").innerHTML = Object.entries({
-      Monitor: ["Overview", "Events", "Alerts", "Incidents", "Threat intelligence", "File observations"],
+      Monitor: ["Overview", "Events", "Alerts", "Notifications", "Incidents", "Threat intelligence", "File observations"],
       Infrastructure: ["Network", "Assets", "Collectors"],
       Insights:
         isAdmin() ? ["Analytics", "ATT&CK coverage", "Analysts"] : ["Analytics", "ATT&CK coverage"],
@@ -317,8 +375,10 @@ $("#login").onsubmit = async (e) => {
     paused = false;
     period.value = "24";
     channel = { items: null };
+    notifications = { count: null, running: false, epoch: 0 };
     go("Overview");
     poll();
+    pollNotifications();
   } catch (err) {
     $("#notice").textContent = err.message;
   } finally {
@@ -393,6 +453,7 @@ function go(next, fields = {}) {
       Network: "Network atlas",
       Events: "Event explorer",
       Alerts: "Alert queue",
+      Notifications: "Alert notifications",
       Incidents: "Incident management",
       "Threat intelligence": "Threat intelligence",
       "File observations": "File hash observations",
@@ -411,7 +472,7 @@ function go(next, fields = {}) {
   filters.innerHTML =
     page === "Events" || page === "Alerts"
       ? `<form class="tools">${page === "Events" ? '<select name="channel" aria-label="Channel"><option value="">All channels</option><option>Security</option><option>System</option><option>CYBERNEX/Network</option><option>CYBERNEX/File</option><option>Microsoft-Windows-DNS-Client/Operational</option></select><input name="event_id" aria-label="Event ID" type="number" min="0" max="65535" placeholder="Event ID">' : '<select name="status" aria-label="Status"><option value="">All statuses</option>' + options(statuses) + '</select><select name="severity" aria-label="Severity"><option value="">All severities</option>' + options(levels) + "</select>"}<input type="number" name="asset_id" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>`
-      : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "File observations" ? `<form class="tools"><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
+      : page === "Notifications" ? '<form class="tools"><select name="unread_only" aria-label="Notification read status"><option value="">All notifications</option><option value="true">Unread only</option></select><button>Apply</button><button type="button" id="reset">Reset</button></form>' : page === "Network" ? `<form class="tools"><select name="kind" aria-label="Network observation type"><option value="">All network observations</option><option value="tcp">TCP connections</option><option value="firewall">Firewall audit</option><option value="dns">DNS queries</option><option value="ids">IDS alerts</option></select><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "File observations" ? `<form class="tools"><input name="asset_id" type="number" min="1" placeholder="Asset ID" aria-label="Asset ID"><button>Apply</button><button type="button" id="reset">Reset</button></form>` : page === "Incidents" ? `<form class="tools"><select name="status" aria-label="Incident status"><option value="">All statuses</option>${options(["open","investigating","resolved","closed"])}</select><select name="severity" aria-label="Incident severity"><option value="">All severities</option>${options(levels)}</select><button>Apply</button><button type="button" id="reset">Reset</button></form>` : "";
   if (filters.firstChild) {
     for (const [k, v] of Object.entries(fields))
       if (v) filters.firstChild.elements[k].value = v;
@@ -435,6 +496,11 @@ document.addEventListener("click", (e) => {
     window.scrollTo(0, 0);
   }
   if (b.dataset.item) inspect(rows[Number(b.dataset.item)]);
+  if (b.dataset.notificationRead && page === "Notifications") markNotificationRead(b);
+  if (b.dataset.notificationReview && page === "Notifications") {
+    const item = rows.find(row => row.alert_id === Number(b.dataset.notificationReview));
+    if (item) inspect({id: item.alert_id}, false, true);
+  }
   if (b.hasAttribute("data-ioc-add") && isAdmin() && page === "Threat intelligence") editIndicator(false);
   if (b.hasAttribute("data-ioc-import") && isAdmin() && page === "Threat intelligence") editIndicator(true);
   if (b.dataset.iocDetails && page === "Threat intelligence") { const item=rows.find(x=>x.id===Number(b.dataset.iocDetails)); if(item) indicatorDetails(item); }
@@ -1784,6 +1850,16 @@ async function load() {
       if (id !== seq) return;
       html = overview(o, e);
       events = e;
+    } else if (page === "Notifications") {
+      const unreadOnly = filters.firstChild?.elements.unread_only.value === "true";
+      const params = new URLSearchParams({limit: notificationPageSize, offset, unread_only: unreadOnly});
+      const data = await api("notifications?" + params);
+      if (id !== seq) return;
+      rows = data.items;
+      notifications.epoch++;
+      notifications.count = data.unread_count;
+      setNotificationBadge(data.unread_count);
+      html = notificationList(data, offset, notificationPageSize, unreadOnly);
     } else if (page === "File observations") {
       const params=new URLSearchParams({limit:26,offset});
       if(filters.firstChild)for(const [k,v] of new FormData(filters.firstChild))if(v)params.set(k,v);

@@ -39,7 +39,7 @@ from app.threat_intelligence import scan_threats
 
 DB_NAME = "cybernexbenchmark"
 DB_USER = "cybernex_benchmark"
-SCHEMA_REVISION = "0011"
+SCHEMA_REVISION = "0012"
 FIXTURE_HASH = hashlib.sha256(b"CYBERNEX synthetic benchmark only").hexdigest()
 WINDOWS = "Microsoft-Windows-Security-Auditing"
 RULES = tuple(f"CNX-{n:03}" for n in range(1, 9))

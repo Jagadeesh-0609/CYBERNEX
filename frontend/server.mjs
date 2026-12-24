@@ -9,6 +9,7 @@ const files = {
   "/app.js": "text/javascript",
   "/report.mjs": "text/javascript",
   "/login.mjs": "text/javascript",
+  "/notifications.mjs": "text/javascript",
   "/map.js": "text/javascript",
   "/icons.js": "text/javascript",
   "/terrain.webp": "image/webp",
